@@ -62,13 +62,20 @@
     </section>
 
     <section id="screen-consent" class="screen">
-      <div class="card narrow">
+      <div class="card questionnaire-card">
         <p class="eyebrow">PRE-QUESTIONNAIRE</p>
         <h1>Before we begin</h1>
-        <p class="muted">Please complete the pre-questionnaire before starting the experiment.</p>
+        <p class="muted">Complete the pre-questionnaire below. It is hosted by Google Forms and requires an internet connection.</p>
+        <iframe
+          class="questionnaire-frame"
+          src="https://docs.google.com/forms/d/e/1FAIpQLScw1FLgs33NADdOEnPu9GOzoQmTUvC9LRu2XoZp7XFxzmVlgA/viewform?embedded=true"
+          title="Pre-questionnaire Google Form"
+          loading="lazy"
+          referrerpolicy="strict-origin-when-cross-origin"></iframe>
+        <p class="small"><a href="https://docs.google.com/forms/d/e/1FAIpQLScw1FLgs33NADdOEnPu9GOzoQmTUvC9LRu2XoZp7XFxzmVlgA/viewform" target="_blank" rel="noopener noreferrer">Open the pre-questionnaire in a new tab</a></p>
         <label class="agreement">
           <input id="agreement" type="checkbox" required>
-          <span>I confirm that the participant agrees to take part and has completed the pre-questionnaire.</span>
+          <span>I confirm that the participant agrees to take part and has submitted the pre-questionnaire.</span>
         </label>
         <p id="agreement-error" class="error-message" role="alert"></p>
         <div class="btns">
@@ -144,6 +151,16 @@
         <div class="side">
           <div id="panel-face" class="panel hidden">
             <h2>Face positioning</h2>
+            <div id="camera-preview" class="camera-preview-wrap">
+              <video id="video" class="camera-preview" autoplay muted playsinline aria-label="Live front-camera preview"></video>
+              <div id="camera-grid" class="camera-grid" aria-hidden="true">
+                <span></span><span></span><span></span>
+                <span></span><span></span><span></span>
+                <span></span><span></span><span></span>
+                <span></span><span></span><span></span>
+              </div>
+            </div>
+            <p class="small muted camera-note">Live preview only; video is processed locally and is not saved or uploaded.</p>
             <p class="hint">Move your head to select a digit. Open your mouth to confirm, then close it before the next digit. Shake your head or select ⌫ to delete.</p>
             <div class="meters">
               <div>Mouth<div class="meter"><div id="m-mouth"></div></div></div>
@@ -164,7 +181,6 @@
         <button id="btn-invalid" class="secondary" type="button" disabled>Mark invalid</button>
         <span id="feedback" class="feedback" aria-live="polite"></span>
       </div>
-      <video id="video" class="camera-source" autoplay muted playsinline aria-hidden="true"></video>
     </section>
 
     <section id="screen-rating" class="screen">
@@ -189,6 +205,27 @@
       </div>
     </section>
 
+    <section id="screen-post-questionnaire" class="screen">
+      <div class="card questionnaire-card">
+        <p class="eyebrow">POST-QUESTIONNAIRE</p>
+        <h1>After the experiment</h1>
+        <p class="muted">Complete the post-questionnaire below. It is hosted by Google Forms and requires an internet connection.</p>
+        <iframe
+          class="questionnaire-frame"
+          src="https://docs.google.com/forms/d/e/1FAIpQLSefais2zDd52KvyxuEOaTA6ZQmdJ4iQ-GY64Z2_Bd_0LSh2rQ/viewform?embedded=true"
+          title="Post-questionnaire Google Form"
+          loading="lazy"
+          referrerpolicy="strict-origin-when-cross-origin"></iframe>
+        <p class="small"><a href="https://docs.google.com/forms/d/e/1FAIpQLSefais2zDd52KvyxuEOaTA6ZQmdJ4iQ-GY64Z2_Bd_0LSh2rQ/viewform" target="_blank" rel="noopener noreferrer">Open the post-questionnaire in a new tab</a></p>
+        <label class="agreement">
+          <input id="post-agreement" type="checkbox" required>
+          <span>I confirm that the participant has submitted the post-questionnaire.</span>
+        </label>
+        <p id="post-questionnaire-error" class="error-message" role="alert"></p>
+        <button id="btn-post-complete" class="primary" type="button" disabled>Continue to downloads</button>
+      </div>
+    </section>
+
     <section id="screen-finish" class="screen">
       <div class="card end-card">
         <p class="eyebrow">SESSION COMPLETE</p>
@@ -196,11 +233,10 @@
         <p id="finish-prompt" class="muted">Please download both participant data files now.</p>
         <div class="table-wrap"><table id="summary" class="summary"></table></div>
         <div class="btns download-actions">
-          <button id="btn-download-trials" class="primary" type="button">Download trials CSV</button>
-          <button id="btn-download-ratings" class="secondary" type="button">Download ratings CSV</button>
+          <button id="btn-download-data" class="primary" type="button">Download both CSV files</button>
           <button id="btn-home" class="text-button" type="button">Back to setup</button>
         </div>
-        <p class="small muted">If Safari blocks a download, show the CSV text below and copy it.</p>
+        <p class="small muted">Download both files after each participant. If Safari blocks a download, show the CSV text below and copy it.</p>
         <div class="csv-fallback-actions">
           <button id="btn-show-trials" class="text-button" type="button">Show trials CSV text</button>
           <button id="btn-show-ratings" class="text-button" type="button">Show ratings CSV text</button>

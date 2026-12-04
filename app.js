@@ -81,6 +81,8 @@ const el = {
   invalid: $('btn-invalid'),
   feedback: $('feedback'),
   video: $('video'),
+  videoWrap: $('camera-preview'),
+  cameraGrid: $('camera-grid'),
   statusLine: $('status-line'),
   breakClock: $('break-clock'),
   summary: $('summary'),
@@ -393,9 +395,11 @@ function refreshSavedSessions() {
       .sort((left, right) => String(right.started_at).localeCompare(String(left.started_at)))[0];
     if (!active) return;
     const progress = active.progress;
-    const location = progress.conditionCode
-      ? `${progress.stage === 'face-practice' ? 'face practice' : `Block ${progress.block}`} · ${progress.conditionCode}`
-      : 'instructions';
+    const location = progress.flow === 'post-questionnaire'
+      ? 'post-questionnaire'
+      : progress.conditionCode
+        ? `${progress.stage === 'face-practice' ? 'face practice' : `Block ${progress.block}`} · ${progress.conditionCode}`
+        : 'instructions';
     if (!window.confirm(`Resume ${active.participant_id} (${location}) at the same trial?`)) return;
     restoreSession(active);
   } catch (error) {
@@ -438,6 +442,9 @@ function restoreSession(session) {
     case 'break':
       show('screen-break');
       startBreak();
+      break;
+    case 'post-questionnaire':
+      renderPostQuestionnaire();
       break;
     case 'finish':
       renderFinish();
@@ -556,11 +563,12 @@ function downloadCsv(filename, text) {
     anchor.click();
     anchor.remove();
     setTimeout(() => URL.revokeObjectURL(url), 10000);
+    return true;
   } catch (error) {
     console.error(`CSV download failed: ${error.message}`);
-    $('finish-prompt').textContent = `Download unavailable (${error.message}). Copy the CSV text below instead.`;
+    $('finish-prompt').textContent = `Download unavailable (${error.message}). Use the CSV text controls below to copy the files.`;
+    return false;
   }
-  if (isIOSDevice()) showCsvFallback(filename, text);
 }
 
 function csvEscape(value) {
@@ -582,12 +590,18 @@ function ratingCSV() {
   return toCSV(S.session ? S.session.ratings : [], RATING_COLUMNS);
 }
 
-function downloadCurrentCSV(kind) {
+function downloadCurrentCSVs() {
   if (!S.session) return;
-  const isTrials = kind === 'trials';
-  const filename = `${S.session.participant_id}_${kind}.csv`;
-  const contents = isTrials ? trialCSV() : ratingCSV();
-  downloadCsv(filename, contents);
+  const trialsFilename = `${S.session.participant_id}_trials.csv`;
+  const ratingsFilename = `${S.session.participant_id}_ratings.csv`;
+  const trials = trialCSV();
+  const ratings = ratingCSV();
+  const trialsDownloaded = downloadCsv(trialsFilename, trials);
+  const ratingsDownloaded = downloadCsv(ratingsFilename, ratings);
+
+  if (isIOSDevice() || !trialsDownloaded || !ratingsDownloaded) {
+    showCsvFallback(trialsFilename, trials);
+  }
 }
 
 function beginAgreement() {
@@ -664,8 +678,7 @@ function buildMainTrials(code, block) {
       repeatQueued: false,
     };
   });
-  return shuffle(trials, mulberry32(seedOf(`${S.session.participant_id}|block-${block}|${code}`)))
-    .map((trial, index) => ({ ...trial, trialInSet: index + 1 }));
+  return trials;
 }
 
 function setCondition(code) {
@@ -678,9 +691,29 @@ function setCondition(code) {
   if (S.technique === 'touch') {
     setCameraStatus('Camera idle', '');
     setHover(null);
+    setCameraGridCell(null);
   } else if (S.faceSrc === 'sim') {
     setCameraStatus('Debug simulation', 'searching');
   }
+}
+
+function updateCameraPreviewAspect() {
+  if (!el.video.videoWidth || !el.video.videoHeight) return;
+  el.videoWrap.style.aspectRatio = `${el.video.videoWidth} / ${el.video.videoHeight}`;
+}
+
+function setCameraGridCell(index) {
+  if (!el.cameraGrid) return;
+  [...el.cameraGrid.children].forEach((cell, cellIndex) => {
+    cell.classList.toggle('selected', cellIndex === index);
+  });
+}
+
+function positionCameraGrid() {
+  el.cameraGrid.style.left = `${(1 - FACE_BOX.x1) * 100}%`;
+  el.cameraGrid.style.top = `${FACE_BOX.y0 * 100}%`;
+  el.cameraGrid.style.width = `${(FACE_BOX.x1 - FACE_BOX.x0) * 100}%`;
+  el.cameraGrid.style.height = `${(FACE_BOX.y1 - FACE_BOX.y0) * 100}%`;
 }
 
 function resetTrialState() {
@@ -732,19 +765,23 @@ function updateTaskActions() {
 }
 
 async function enterTask(resume) {
-  if (S.technique === 'face' && S.faceSrc === 'camera') {
-    const ready = await ensureCamera();
-    if (!ready) {
-      el.instrError.textContent = S.cameraError || 'Webcam face tracking is required. Allow camera access, then try again.';
-      return false;
-    }
-  }
-  S.resumePending = false;
   if (!resume) resetTrialState();
   S.flow = 'task';
   show('screen-task');
   setCondition(S.conditionCode);
   displayTask();
+  if (S.technique === 'face' && S.faceSrc === 'camera') {
+    el.startTrial.disabled = true;
+    const ready = await ensureCamera();
+    if (!ready) {
+      S.flow = 'instructions';
+      show('screen-instructions');
+      el.instrError.textContent = S.cameraError || 'Webcam face tracking is required. Allow camera access, then try again.';
+      saveSession();
+      return false;
+    }
+  }
+  S.resumePending = false;
   if (S.technique === 'face') {
     if (S.faceSrc === 'sim') startSimulation();
     else startFaceLoop();
@@ -752,6 +789,7 @@ async function enterTask(resume) {
   if (S.phase === 'countdown') runCountdown();
   else if (S.phase === 'input') runTrialTimer();
   else if (S.phase === 'done') renderCompletedTrial();
+  updateTaskActions();
   saveSession();
   return true;
 }
@@ -1032,6 +1070,7 @@ function detectHeadShake(now, yaw) {
 function faceStep(now) {
   if (S.technique !== 'face') return;
   const cellIndex = S.faceSrc === 'sim' ? S.head.cell : headToCell(S.head.nx, S.head.ny);
+  setCameraGridCell(cellIndex);
   setMeter(el.mouthMeter, Math.min(1, S.head.mouth / 0.9));
   const shaken = S.faceSrc === 'sim' ? false : detectHeadShake(now, S.head.yaw);
   if (S.phase !== 'input') {
@@ -1127,6 +1166,7 @@ async function ensureCamera() {
       el.video.srcObject = stream;
       el.video.muted = true;
       el.video.playsInline = true;
+      updateCameraPreviewAspect();
       await el.video.play();
       await loadFaceModels();
       S.faceReady = true;
@@ -1205,6 +1245,7 @@ function stopCamera() {
   cameraStream = null;
   S.faceReady = false;
   if (el.video) el.video.srcObject = null;
+  setCameraGridCell(null);
 }
 
 function currentTrial() {
@@ -1506,11 +1547,29 @@ function completeSession() {
   clearInterval(countdownTimer);
   clearInterval(breakTimer);
   clearInterval(simTimer);
+  S.flow = 'post-questionnaire';
+  el.statusLine.textContent = '';
+  stopCamera();
+  saveSession();
+  renderPostQuestionnaire();
+}
+
+function renderPostQuestionnaire() {
+  $('post-agreement').checked = false;
+  $('btn-post-complete').disabled = true;
+  $('post-questionnaire-error').textContent = '';
+  show('screen-post-questionnaire');
+}
+
+function completePostQuestionnaire() {
+  if (S.flow !== 'post-questionnaire') return;
+  if (!$('post-agreement').checked) {
+    $('post-questionnaire-error').textContent = 'Confirm that the post-questionnaire was submitted before continuing.';
+    return;
+  }
   S.flow = 'finish';
   S.session.status = 'complete';
   S.session.completed_at = new Date().toISOString();
-  el.statusLine.textContent = '';
-  stopCamera();
   saveSession();
   renderFinish();
 }
@@ -1618,6 +1677,30 @@ function selfTest() {
   for (const [name, pins] of Object.entries(PIN_LISTS)) {
     if (pins.some(pin => !isValidPin(pin))) failures.push(`${name}: invalid PIN`);
   }
+  const previousSession = S.session;
+  const previousUsedPins = S.usedPins;
+  let mainTrialsFollowPinLists = true;
+  try {
+    const config = participantConfig('P01');
+    S.session = { participant_id: 'P01', list_assignment: config.listAssignment };
+    for (const code of ['A', 'B', 'C', 'D']) {
+      const condition = CONDITION[code];
+      const listId = config.listAssignment[condition.technique];
+      const pool = PIN_LISTS[`${listId}-${condition.pinLength}`];
+      for (let block = 1; block <= BLOCKS; block++) {
+        S.usedPins = { touch: new Set(), face: new Set() };
+        const actual = buildMainTrials(code, block).map(trial => trial.pin);
+        const first = (block - 1) * MAIN_TRIALS_PER_BLOCK;
+        if (actual.join(',') !== pool.slice(first, first + MAIN_TRIALS_PER_BLOCK).join(',')) {
+          mainTrialsFollowPinLists = false;
+        }
+      }
+    }
+    if (!mainTrialsFollowPinLists) failures.push('main PIN-list order');
+  } finally {
+    S.session = previousSession;
+    S.usedPins = previousUsedPins;
+  }
   if (MAIN_TRIALS_PER_BLOCK * BLOCKS * 4 !== 24) failures.push('main trial total');
   if (TRIAL_TIMEOUT_MS !== 90000) failures.push('timeout setting');
   const result = {
@@ -1625,6 +1708,7 @@ function selfTest() {
     participants: 8,
     baseFacePracticeRows: 2,
     mainRows: MAIN_TRIALS_PER_BLOCK * BLOCKS * 4,
+    mainTrialsFollowPinLists,
     ratings: BLOCKS * 4,
     trialColumns: TRIAL_COLUMNS.slice(),
     ratingColumns: RATING_COLUMNS.slice(),
@@ -1636,6 +1720,8 @@ function selfTest() {
 
 function initialize() {
   createKeypad();
+  positionCameraGrid();
+  el.video.addEventListener('loadedmetadata', updateCameraPreviewAspect);
   el.pid.addEventListener('change', updateParticipantPreview);
   el.setupContinue.addEventListener('click', beginAgreement);
   el.agreement.addEventListener('change', () => {
@@ -1644,6 +1730,11 @@ function initialize() {
   });
   $('btn-agreement-back').addEventListener('click', () => show('screen-setup'));
   el.agreementStart.addEventListener('click', startNewSession);
+  $('post-agreement').addEventListener('change', () => {
+    $('btn-post-complete').disabled = !$('post-agreement').checked;
+    $('post-questionnaire-error').textContent = '';
+  });
+  $('btn-post-complete').addEventListener('click', completePostQuestionnaire);
   el.beginSet.addEventListener('click', continueInstructions);
   el.addPractice.addEventListener('click', addExtraPractice);
   $('btn-walkthrough-next').addEventListener('click', continueWalkthrough);
@@ -1668,8 +1759,7 @@ function initialize() {
   document.querySelectorAll('[data-rating]').forEach(button => {
     button.addEventListener('click', () => saveRating(Number(button.dataset.rating)));
   });
-  $('btn-download-trials').addEventListener('click', () => downloadCurrentCSV('trials'));
-  $('btn-download-ratings').addEventListener('click', () => downloadCurrentCSV('ratings'));
+  $('btn-download-data').addEventListener('click', downloadCurrentCSVs);
   $('btn-show-trials').addEventListener('click', () => {
     showCsvFallback(`${S.session.participant_id}_trials.csv`, trialCSV());
   });
