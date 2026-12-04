@@ -2,28 +2,27 @@
 
 ## Setup (hardware/software)
 
-Run the prototype from this directory with `python -m http.server 8000`, then open `http://localhost:8000` in a current desktop browser. No package installation, framework, or build step is required. Real sessions need a keyboard, pointing/touch input, a webcam, and browser camera permission. The local `lib/face-api.js` file and `models/` weights provide face detection and landmark tracking. A missing library, missing weights, or unavailable camera produces a visible warning; real sessions do not switch to simulation. For mouse simulation during debugging only, open the URL with `?debug=1`.
+Run this folder with `python -m http.server 8000` for local checks. Real iPad sessions must use HTTPS and landscape orientation. No package installation, framework, or build step is required. Local `lib/face-api.js` and `models/` assets provide face detection and landmark tracking. The service worker caches the static app and model assets for offline use after its initial successful installation. Face trials require front-camera permission; denial or unavailable camera access prevents the condition from starting. Mouse simulation is limited to URLs containing `?debug=1`.
 
-The setup screen offers participant IDs P01–P08. The selected ID automatically determines the Latin-square order group and even/odd PIN-list assignment, which are shown before starting.
+The participant selector includes P01–P08, PILOT1, and PILOT2. P01/P05/PILOT IDs use group 1; P02/P06 group 2; P03/P07 group 3; and P04/P08 group 4. The participant ID also determines PIN-list assignment. Pilot sessions are flagged with `pilot=1`.
 
-## Data collection (columns, how, where)
+## Data collection
 
-The experiment logs 2 practice trials per condition, followed by 3 trials per condition in each of 2 blocks. Each main condition set ends with a 1–7 ease-of-use rating. An experimenter can flag an in-progress or completed trial as invalid; the original row is retained with `invalid=1` and a new trial is appended to the same set. A 2-minute break separates the blocks.
+The session begins with the required agreement checkbox and instructions. One face practice trial is run for each face condition in the participant's order before Block 1; up to two extra practice trials may be added per face condition. There are no touch practice trials. The first touch condition has an unlogged walkthrough. Two blocks each contain three trials per condition, and each set ends with an ease rating. A two-minute break separates the blocks. The trial timeout is 90 seconds.
 
-Trial CSV columns begin with `participant_id`, `technique`, `condition_1`, `condition_2`, `trial_no`, `block_no`, `task_description`, `user_response`, `trial_start_time`, `trial_end_time`, `trial_duration_ms`, and `accuracy`, followed by session, condition, PIN, outcome, error, timing, input-source, and browser metadata fields. `synthetic` distinguishes generated pilot rows (`1`) from real sessions (`0`). Ratings are stored as separate rows with participant, technique, PIN length, block, rating, and timestamp.
+Trial CSV columns, in order: `participant_id, order_group, session_id, condition, technique, pin_length, block, trial_in_set, trial_index, is_practice, extra_practice, target_pin, entered_pin, correct, timeout, completion_time_ms, delete_count, invalid, invalid_reason, input_source, pilot, synthetic, device, timestamp_iso`. Ratings CSV columns: `participant_id, condition, block, rating, timestamp_iso`. Invalid trials remain in the data and are repeated at the end of their condition set. `synthetic` is always 0; debug simulation uses `input_source=simulated`, while camera trials use `input_source=camera`.
 
-Data is saved after every completed trial to this browser's `localStorage` using key `facetap_sessions_v2`. At session end, the browser downloads separate trial and rating CSV files to its configured download folder. “Download all saved data” exports accumulated local sessions. Move or rename the downloaded files into `Data/` as part of the study's data-management process. No webcam frames are saved or transmitted; face landmarks are processed in memory by the browser.
+Progress, trial rows, ratings, and researcher-intervention notes are stored in browser `localStorage` under `facetap_final_sessions_v1`. Refreshing an active session prompts the researcher to resume. No webcam images or video are stored or transmitted; face tracking is processed in memory. At session completion, download both CSVs. On iPad Safari, CSV text is also displayed for copying if downloads are blocked. Local storage is device/browser-specific and is not a backup.
 
 ## Replication
 
-1. Start the static server and open the local URL in the same browser for every participant.
-2. Select the participant ID and confirm the automatically assigned order and list assignment.
-3. Grant browser camera permission and position the participant in even front lighting. Simulation is available only by opening the URL with `?debug=1`, and must not be used for real sessions.
-4. Start the experiment. Read each condition's instructions, then use **Ready** or **Enter** to start a 3-2-1 countdown. The trial clock begins when the keypad becomes active.
-5. Run the practice set, the first block and its ratings, the timed break, then the second block and its ratings. Use **I** or “Flag invalid” only when the trial should be excluded and repeated.
-6. At completion, retain both participant CSV downloads. If needed, use the end-screen buttons to download them again. Store analysis copies under `Data/`; do not include rows marked `synthetic=1`.
-7. Keep this browser profile and its local storage intact until the downloads have been checked. The “Clear saved data” button permanently clears the browser's saved sessions after confirmation.
+1. Publish the static files to HTTPS and leave the site open until offline caching is ready.
+2. Select the participant ID, review the assigned condition order and PIN-list assignment, and complete the agreement step.
+3. Allow front-camera access and position the participant with a clear view of the iPad. Do not use `?debug=1` for real sessions.
+4. Follow face practice in the assigned order, then run each block's condition instructions and trials. The countdown precedes each timed trial; the timer starts when the interface activates.
+5. After each condition set, record the 1–7 ease rating. Allow the full two-minute break between blocks.
+6. Use “Mark invalid” only for the listed system/researcher issues, not for slow, wrong, or timed-out trials. Confirm both downloaded CSVs before clearing browser data.
 
 ## Known limitations
 
-Webcam landmark quality varies with camera hardware, face angle, distance, occlusion, and lighting. Camera permission and reliable face tracking should be checked before collection. Debug-mode face input is recorded as `simulated` in `input_source`; real face input is recorded as `camera`. The experiment has no resume workflow after refresh, although already-logged trial rows persist in local storage. Local storage is specific to the browser profile and device and is not a backup or a secure study archive. CSV downloads require the browser's download behavior to allow both files at session end.
+Face landmark quality depends on camera hardware, distance, angle, occlusion, and lighting. Test camera permissions and tracking before collection. Offline availability depends on the browser successfully installing the service worker and caching the assets during an online visit. Local storage is not a secure archive or a backup.

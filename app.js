@@ -1,26 +1,23 @@
-/* FaceTap Lock — hands-free smart lock prototype (SM2291 Team Assignment)
- * Conditions: touch (baseline), face positioning.
- * Each IxDL mapping card from the report is one function, marked [Gx]/[Mx].
- */
 'use strict';
 
-// ------------------------------------------------------------ constants
-const PRACTICE_PER_COND = 2;
-const TRIALS_PER_COND_PER_BLOCK = 3;
+const MAIN_TRIALS_PER_BLOCK = 3;
 const BLOCKS = 2;
 const BREAK_MS = 120000;
-const TRIAL_TIMEOUT = 90000;
+const TRIAL_TIMEOUT_MS = 90000;
+const FACE_PRACTICE_TRIALS = 1;
+const MAX_EXTRA_FACE_PRACTICE = 2;
 const MAIN_PIN_POOL_SIZE = 100;
-const MOUTH_OPEN     = 0.45;   // face: inner-mouth height / width ratio that counts as "open"
-const MOUTH_CLOSE    = 0.30;   // face: ratio below this counts as "closed" again (hysteresis, re-arms confirm)
-const MOUTH_HOLD_MS  = 300;    // face: mouth must stay open this long to confirm a digit (filters talking)
-const SHAKE_WIN_MS   = 1000;   // face: window for head-shake detection (long enough for slow webcams, ~5 fps)
-const SHAKE_RANGE    = 0.22;   // face: head-turn (yaw) range needed inside the window, in face widths
-const SHAKE_TURNS    = 1;      // face: direction changes needed (left -> right -> back = 1 turn)
-const SHAKE_COOLDOWN = 800;    // face: ms after a shake before dwell / another shake counts
-const BOX = { x0: 0.30, x1: 0.70, y0: 0.25, y1: 0.75 }; // face: nose region (of camera frame) mapped onto the 3x4 keypad
-const STORE_KEY      = 'facetap_sessions_v2';
-const COND_NAME = { touch: 'Touch keypad', face: 'Face positioning' };
+const STORE_KEY = 'facetap_final_sessions_v1';
+const LEGACY_STORE_KEY = 'facetap_sessions_v2';
+const MOUTH_OPEN = 0.45;
+const MOUTH_CLOSE = 0.30;
+const MOUTH_HOLD_MS = 300;
+const SHAKE_WIN_MS = 1000;
+const SHAKE_RANGE = 0.22;
+const SHAKE_TURNS = 1;
+const SHAKE_COOLDOWN_MS = 800;
+const FACE_BOX = { x0: 0.30, x1: 0.70, y0: 0.25, y1: 0.75 };
+const DEBUG_SIMULATION = new URLSearchParams(window.location.search).get('debug') === '1';
 const CONDITION = {
   A: { technique: 'touch', pinLength: 4, label: 'Touch · 4 digits' },
   B: { technique: 'touch', pinLength: 6, label: 'Touch · 6 digits' },
@@ -34,976 +31,1719 @@ const ORDER_GROUPS = [
   ['D', 'A', 'C', 'B'],
 ];
 const TRIAL_COLUMNS = [
-  'participant_id', 'technique', 'condition_1', 'condition_2', 'trial_no', 'block_no',
-  'task_description', 'user_response', 'trial_start_time', 'trial_end_time',
-  'trial_duration_ms', 'accuracy', 'session_id', 'condition_code', 'order_group',
-  'is_practice', 'pin_list_id', 'target_pin', 'outcome', 'errors', 'deletions',
-  'activation_ms', 'invalid', 'ease_rating', 'input_source', 'user_agent',
-  'trial_global', 'synthetic',
+  'participant_id', 'order_group', 'session_id', 'condition', 'technique', 'pin_length',
+  'block', 'trial_in_set', 'trial_index', 'is_practice', 'extra_practice', 'target_pin',
+  'entered_pin', 'correct', 'timeout', 'completion_time_ms', 'delete_count', 'invalid',
+  'invalid_reason', 'input_source', 'pilot', 'synthetic', 'device', 'timestamp_iso',
 ];
 const RATING_COLUMNS = [
-  'participant_id', 'technique', 'pin_length', 'block_no', 'rating', 'timestamp',
-  'session_id', 'condition_code', 'synthetic',
+  'participant_id', 'condition', 'block', 'rating', 'timestamp_iso',
 ];
 const KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '', '0', '⌫'];
-const DEBUG_SIMULATION = new URLSearchParams(window.location.search).get('debug') === '1';
+const INVALID_REASONS = [
+  'disconnected webcam',
+  'tracking lost by system',
+  'researcher error',
+  'other',
+];
 
 const $ = id => document.getElementById(id);
 const el = {
-  pad: $('pad'), dots: $('pin-dots').children, status: $('lock-status'), target: $('target'),
-  cond: $('cond-label'), trial: $('trial-label'), clock: $('clock'), feedback: $('feedback'),
-  startBtn: $('btn-trial-start'), dwell: $('dwell'), dwellArc: $('dwell-arc'),
-  video: $('video'), overlay: $('overlay'), camMsg: $('cam-msg'), mMouth: $('m-mouth'), mShake: $('m-shake'),
+  pid: $('pid'),
+  setupError: $('setup-error'),
+  setupContinue: $('btn-setup-continue'),
+  agreement: $('agreement'),
+  agreementStart: $('btn-agreement-start'),
+  instrStep: $('instr-step'),
+  instrTitle: $('instr-title'),
+  instrBody: $('instr-body'),
+  instrError: $('instruction-error'),
+  beginSet: $('btn-begin-set'),
+  extraControls: $('extra-practice-controls'),
+  addPractice: $('btn-add-practice'),
+  extraCount: $('extra-practice-count'),
+  target: $('target'),
+  conditionLabel: $('cond-label'),
+  trialLabel: $('trial-label'),
+  cameraStatus: $('camera-status'),
+  clock: $('clock'),
+  lockStatus: $('lock-status'),
+  dots: $('pin-dots'),
+  pad: $('pad'),
+  countdown: $('countdown'),
+  panelFace: $('panel-face'),
+  panelTouch: $('panel-touch'),
+  mouthMeter: $('m-mouth'),
+  trackingMeter: $('m-shake'),
+  taskError: $('task-error'),
+  startTrial: $('btn-trial-start'),
+  nextTrial: $('btn-next'),
+  invalid: $('btn-invalid'),
+  feedback: $('feedback'),
+  video: $('video'),
   statusLine: $('status-line'),
-  countdown: $('countdown'), nextBtn: $('btn-next'), invalidBtn: $('btn-invalid'),
+  breakClock: $('break-clock'),
+  summary: $('summary'),
+  csvFallback: $('csv-fallback-wrap'),
+  csvFallbackLabel: $('csv-fallback-label'),
+  csvFallbackText: $('csv-fallback-text'),
+  savedInfo: $('saved-info'),
 };
 
-// ------------------------------------------------------------ state
 const S = {
-  mode: 'idle',          // idle | experiment
-  cond: 'touch',
-  phase: 'waiting',      // waiting -> countdown -> armed -> input -> done
-  pinLength: 4, conditionCode: '', stage: 'practice', blockNo: 0, orderIndex: 0,
-  pin: [], target: '', errors: 0, deletions: 0,
-  t0: 0, tActivate: null, startISO: '', invalidCurrent: false, currentRow: null,
-  session: null, trialIdx: 0, trials: [], pendingRepeats: [], currentSetRows: [],
+  session: null,
+  flow: 'setup',
+  instructionKind: '',
+  stage: '',
+  block: 1,
+  conditionPosition: 0,
+  practiceOrder: [],
+  practicePosition: 0,
+  walkthroughShown: false,
+  conditionCode: '',
+  technique: 'touch',
+  pinLength: 4,
+  trials: [],
+  trialIndex: 0,
+  pendingRepeats: [],
   repeatCursor: {},
-  faceSrc: DEBUG_SIMULATION ? 'sim' : 'camera', faceReady: false, faceLoopOn: false,
-  head: { cell: null, nx: null, ny: null, yaw: null, mouth: 0, faceW: 0.3 },
-  mouthSince: null, mouthLatched: false, lockCell: null, dwellCell: null, dwellStart: 0, shakeHist: [], lastShake: -Infinity,
+  usedPins: { touch: new Set(), face: new Set() },
+  extraPracticeByCondition: { C: 0, D: 0 },
+  phase: 'waiting',
+  pin: [],
+  deleteCount: 0,
+  trialStartedAtMs: 0,
+  countdownEndsAtMs: 0,
+  currentOutcome: '',
+  currentRowIndex: null,
+  invalidCurrent: false,
+  invalidReason: '',
+  pendingInterventionIndex: null,
+  breakEndsAtMs: 0,
+  resumePending: false,
+  faceSrc: DEBUG_SIMULATION ? 'sim' : 'camera',
+  faceReady: false,
+  head: { cell: null, nx: null, ny: null, yaw: null, mouth: 0 },
+  mouthSince: null,
+  mouthLatched: false,
+  lockCell: null,
+  shakeHistory: [],
+  lastShakeAt: -Infinity,
+  cameraError: '',
 };
 
-// ------------------------------------------------------------ helpers
-function show(id) { document.querySelectorAll('.screen').forEach(s => s.classList.toggle('active', s.id === id)); }
-function mulberry32(a) { return () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
-function seedOf(str) { let h = 2166136261; for (const c of str) { h ^= c.charCodeAt(0); h = Math.imul(h, 16777619); } return h >>> 0; }
-function shuffle(arr, rnd) { const a = arr.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
-function randPin(rnd, length) {
-  for (let attempt = 0; attempt < 1000; attempt++) {
-    let pin = '';
-    for (let i = 0; i < length; i++) pin += Math.floor(rnd() * 10);
-    if (validPin(pin)) return pin;
-  }
-  throw new Error(`Unable to generate a valid ${length}-digit PIN`);
+let storageError = '';
+let cameraStream = null;
+let cameraInitPromise = null;
+let modelLoadPromise = null;
+let modelsLoaded = false;
+let faceLoopOn = false;
+let simTimer = null;
+let countdownTimer = null;
+let trialTimer = null;
+let breakTimer = null;
+
+function show(screenId) {
+  document.querySelectorAll('.screen').forEach(screen => {
+    screen.classList.toggle('active', screen.id === screenId);
+  });
 }
-function validPin(pin) {
-  if (/^(\d)\1+$/.test(pin)) return false;
-  for (let i = 1; i < pin.length; i++) {
-    if (pin[i] === pin[i - 1]) return false;
-    if (i > 1) {
-      const a = +pin[i - 2], b = +pin[i - 1], c = +pin[i];
-      if ((b - a === 1 && c - b === 1) || (b - a === -1 && c - b === -1)) return false;
+
+function seedOf(text) {
+  let hash = 2166136261;
+  for (const character of text) {
+    hash ^= character.charCodeAt(0);
+    hash = Math.imul(hash, 16777619);
+  }
+  return hash >>> 0;
+}
+
+function mulberry32(seed) {
+  return () => {
+    seed |= 0;
+    seed = seed + 0x6D2B79F5 | 0;
+    let value = Math.imul(seed ^ seed >>> 15, 1 | seed);
+    value = value + Math.imul(value ^ value >>> 7, 61 | value) ^ value;
+    return ((value ^ value >>> 14) >>> 0) / 4294967296;
+  };
+}
+
+function shuffle(items, random) {
+  const result = items.slice();
+  for (let index = result.length - 1; index > 0; index--) {
+    const swapIndex = Math.floor(random() * (index + 1));
+    [result[index], result[swapIndex]] = [result[swapIndex], result[index]];
+  }
+  return result;
+}
+
+function isValidPin(pin) {
+  if (new Set(pin).size !== pin.length) return false;
+  for (let index = 1; index < pin.length; index++) {
+    if (pin[index] === pin[index - 1]) return false;
+    if (index > 1) {
+      const first = Number(pin[index - 2]);
+      const second = Number(pin[index - 1]);
+      const third = Number(pin[index]);
+      if ((second - first === 1 && third - second === 1) ||
+          (second - first === -1 && third - second === -1)) return false;
     }
   }
   return true;
 }
+
+function randomPin(random, length) {
+  for (let attempt = 0; attempt < 1000; attempt++) {
+    let pin = '';
+    for (let digit = 0; digit < length; digit++) pin += Math.floor(random() * 10);
+    if (isValidPin(pin)) return pin;
+  }
+  throw new Error(`Unable to generate a valid ${length}-digit PIN.`);
+}
+
 function makePinPool(length, count, seed, used) {
-  const rnd = mulberry32(seed), frequencies = Array(10).fill(0), pins = [];
+  const random = mulberry32(seed);
+  const frequencies = Array(10).fill(0);
+  const pins = [];
   while (pins.length < count) {
-    let best = null, bestScore = Infinity;
+    let bestPin = null;
+    let bestScore = Infinity;
     for (let attempt = 0; attempt < 600; attempt++) {
-      const candidate = randPin(rnd, length);
+      const candidate = randomPin(random, length);
       if (used.has(candidate)) continue;
-      const next = frequencies.slice();
-      for (const digit of candidate) next[+digit]++;
-      const mean = next.reduce((sum, value) => sum + value, 0) / next.length;
-      const score = next.reduce((sum, value) => sum + (value - mean) ** 2, 0);
-      if (score < bestScore) { best = candidate; bestScore = score; }
+      const nextFrequencies = frequencies.slice();
+      for (const digit of candidate) nextFrequencies[Number(digit)]++;
+      const mean = nextFrequencies.reduce((sum, value) => sum + value, 0) / nextFrequencies.length;
+      const score = nextFrequencies.reduce((sum, value) => sum + (value - mean) ** 2, 0);
+      if (score < bestScore) {
+        bestPin = candidate;
+        bestScore = score;
+      }
     }
-    if (!best) throw new Error(`Unable to build the ${length}-digit PIN list`);
-    pins.push(best);
-    used.add(best);
-    for (const digit of best) frequencies[+digit]++;
+    if (!bestPin) throw new Error(`Unable to build the ${length}-digit PIN list.`);
+    pins.push(bestPin);
+    used.add(bestPin);
+    for (const digit of bestPin) frequencies[Number(digit)]++;
   }
   return pins;
 }
+
 function buildPinLists() {
-  const used4 = new Set(), used6 = new Set();
+  const usedFourDigitPins = new Set();
+  const usedSixDigitPins = new Set();
   return {
-    practice4: makePinPool(4, 16, seedOf('facetap-practice-4'), used4),
-    practice6: makePinPool(6, 16, seedOf('facetap-practice-6'), used6),
-    'list1-4': makePinPool(4, MAIN_PIN_POOL_SIZE, seedOf('facetap-main-4-list1'), used4),
-    'list2-4': makePinPool(4, MAIN_PIN_POOL_SIZE, seedOf('facetap-main-4-list2'), used4),
-    'list1-6': makePinPool(6, MAIN_PIN_POOL_SIZE, seedOf('facetap-main-6-list1'), used6),
-    'list2-6': makePinPool(6, MAIN_PIN_POOL_SIZE, seedOf('facetap-main-6-list2'), used6),
+    practice4: makePinPool(4, 20, seedOf('facetap-practice-4'), usedFourDigitPins),
+    practice6: makePinPool(6, 20, seedOf('facetap-practice-6'), usedSixDigitPins),
+    'list1-4': makePinPool(4, MAIN_PIN_POOL_SIZE, seedOf('facetap-main-4-list1'), usedFourDigitPins),
+    'list2-4': makePinPool(4, MAIN_PIN_POOL_SIZE, seedOf('facetap-main-4-list2'), usedFourDigitPins),
+    'list1-6': makePinPool(6, MAIN_PIN_POOL_SIZE, seedOf('facetap-main-6-list1'), usedSixDigitPins),
+    'list2-6': makePinPool(6, MAIN_PIN_POOL_SIZE, seedOf('facetap-main-6-list2'), usedSixDigitPins),
   };
 }
+
 const PIN_LISTS = buildPinLists();
 
-// ------------------------------------------------------------ keypad
-KEYS.forEach((k, i) => {
-  const c = document.createElement('div');
-  c.className = 'cell' + (k === '' ? ' blank' : '') + (k === '⌫' ? ' fn' : '');
-  c.textContent = k; c.dataset.key = k; c.dataset.idx = i;
-  c.addEventListener('pointerdown', () => touchPress(k));          // [M-T] Finger.Press@Key -> PIN.Append
-  el.pad.appendChild(c);
-});
-const cells = [...el.pad.children];
-for (let i = 0; i < 6; i++) $('pin-dots').appendChild(document.createElement('span'));
-
-function setStatus(kind, text) { el.status.className = 'lock-status ' + kind; el.status.textContent = text; }
-function renderDots() {
-  [...el.dots].forEach((d, i) => {
-    d.classList.toggle('on', i < S.pin.length);
-    d.classList.toggle('hidden', i >= S.pinLength);
-  });
-}
-function flashCell(key) { const c = cells.find(c => c.dataset.key === key); if (!c) return; c.classList.add('pressed'); setTimeout(() => c.classList.remove('pressed'), 160); }
-function setHover(idx) { cells.forEach((c, i) => c.classList.toggle('hover', i === idx)); }
-
-// ------------------------------------------------------------ PIN logic (shared by all conditions)
-function enterDigit(d) {
-  if (S.phase !== 'input') return;
-  const pos = S.pin.length;
-  S.pin.push(String(d));
-  if (String(d) !== S.target[pos]) S.errors++;
-  flashCell(String(d)); renderDots();
-  if (S.pin.length === S.pinLength) finishTrial(S.pin.join('') === S.target ? 'correct' : 'incorrect');
-}
-function deleteDigit() {
-  if (S.phase !== 'input' || !S.pin.length) return;
-  S.pin.pop(); S.deletions++; flashCell('⌫'); renderDots();
-}
-function activate() {                                                // shared result of gates G-F1 / G-O1
-  if (S.phase !== 'armed') return;
-  S.phase = 'input'; S.tActivate = performance.now() - S.t0;
-  setStatus('input', 'Inputting');
-}
-
-// ------------------------------------------------------------ condition: TOUCH (baseline)
-function touchPress(k) {
-  if (S.phase !== 'input' || k === '') return;
-  if (k === '⌫' && S.cond === 'face') { deleteDigit(); return; }      // face: on-screen ⌫ also works
-  if (S.cond !== 'touch') return;
-  if (k === '⌫') deleteDigit(); else enterDigit(k);
-}
-
-// ------------------------------------------------------------ condition: FACE
-// Input is ON as soon as the trial starts (no start gate).
-// [M-F1] Nose.Position@CameraBox -> Keypad.Highlight   (absolute, value-assigning, listed matchup 12 cells)
-// [M-F2] Mouth.Open@Face -> PIN.Append(Highlight)      (step-wise, delay rune 300 ms, one digit per opening)
-// [M-F3] Head.Shake -> PIN.DeleteLast         (relative, step-wise)
-function headToCell(nx, ny) {                                        // M-F1
-  if (nx == null) return null;
-  const u = (nx - BOX.x0) / (BOX.x1 - BOX.x0), v = (ny - BOX.y0) / (BOX.y1 - BOX.y0);
-  if (u < 0 || u >= 1 || v < 0 || v >= 1) return null;
-  return Math.floor(v * 4) * 3 + Math.floor(u * 3);
-}
-function detectShake(now, yaw) {                                     // M-F3
-  // yaw = nose offset from the middle of the jaw line, in face widths (about -0.5 .. +0.5).
-  // It changes when the head TURNS, not when the head moves sideways, so it works at any distance.
-  if (yaw == null) return false;
-  S.shakeHist.push({ t: now, x: yaw });
-  while (S.shakeHist.length && now - S.shakeHist[0].t > SHAKE_WIN_MS) S.shakeHist.shift();
-  if (now - S.lastShake < SHAKE_COOLDOWN || S.shakeHist.length < 3) { setMeter(el.mShake, 0); return false; }
-  const xs = S.shakeHist.map(p => p.x), range = Math.max(...xs) - Math.min(...xs);
-  let turns = 0, dir = 0;
-  for (let i = 1; i < xs.length; i++) {
-    const dx = xs[i] - xs[i - 1]; if (Math.abs(dx) < 0.03) continue;           // ignore jitter
-    const sg = Math.sign(dx); if (dir && sg !== dir) turns++; dir = sg;
+function participantConfig(pid) {
+  if (/^PILOT[12]$/i.test(pid)) {
+    const number = Number(pid.match(/\d+$/)[0]);
+    return {
+      group: 1,
+      order: ORDER_GROUPS[0].slice(),
+      pilot: 1,
+      listAssignment: number % 2 === 0
+        ? { touch: 'list1', face: 'list2' }
+        : { touch: 'list2', face: 'list1' },
+    };
   }
-  setMeter(el.mShake, Math.min(1, range / SHAKE_RANGE) * (turns >= SHAKE_TURNS ? 1 : 0.6));
-  if (range > SHAKE_RANGE && turns >= SHAKE_TURNS) { S.lastShake = now; S.shakeHist = []; return true; }
-  return false;
+  const match = /^P(0[1-8])$/i.exec(pid);
+  if (!match) return null;
+  const number = Number(match[1]);
+  const group = ((number - 1) % ORDER_GROUPS.length) + 1;
+  return {
+    group,
+    order: ORDER_GROUPS[group - 1].slice(),
+    pilot: 0,
+    listAssignment: number % 2 === 0
+      ? { touch: 'list1', face: 'list2' }
+      : { touch: 'list2', face: 'list1' },
+  };
 }
-function faceStep(now) {
-  if (S.cond !== 'face') return;
-  const h = S.head;
-  setMeter(el.mMouth, Math.min(1, h.mouth / 0.9));
-  const cell = S.faceSrc === 'sim' ? h.cell : headToCell(h.nx, h.ny);       // M-F1
-  const shaken = S.faceSrc === 'sim' ? false : detectShake(now, h.yaw);
-  if (S.phase !== 'input') { setHover(cell); hideDwell(); S.mouthSince = null; return; }
-  if (shaken) { deleteDigit(); S.mouthSince = null; hideDwell(); setHover(cell); return; }
-  if (now - S.lastShake < SHAKE_COOLDOWN) { S.mouthSince = null; hideDwell(); setHover(cell); return; }
-  // M-F2: mouth confirm. The digit is locked when the mouth starts to open, so a small nod while
-  // opening cannot move the selection. One opening = one digit; the mouth must close to re-arm.
-  if (h.mouth > MOUTH_OPEN && !S.mouthLatched) {
-    if (S.mouthSince == null) { S.mouthSince = now; S.lockCell = cell; }
-    setHover(S.lockCell);
-    const key = S.lockCell == null ? '' : KEYS[S.lockCell];
-    if (key === '') { hideDwell(); return; }                               // blank cell cannot be confirmed
-    const p = (now - S.mouthSince) / MOUTH_HOLD_MS;
-    showDwell(S.lockCell, Math.min(1, p));
-    if (p >= 1) {                                                         // ⌫ cell + mouth = delete (backup for head shake)
-      if (key === '⌫') deleteDigit(); else enterDigit(key);
-      S.mouthLatched = true; S.mouthSince = null; hideDwell();
-    }
+
+function updateParticipantPreview() {
+  const pid = el.pid.value;
+  const config = participantConfig(pid);
+  const preview = $('participant-preview');
+  el.setupError.textContent = '';
+  el.setupContinue.disabled = !config;
+  if (!config) {
+    preview.classList.add('hidden');
     return;
   }
-  if (h.mouth <= MOUTH_OPEN) { S.mouthSince = null; hideDwell(); }           // closed too early = cancelled
-  if (h.mouth < MOUTH_CLOSE) S.mouthLatched = false;                         // re-armed for the next digit
-  setHover(cell);
+  preview.classList.remove('hidden');
+  $('planned-order').textContent = `Group ${config.group}: ${config.order.join(' → ')}${config.pilot ? ' · PILOT' : ''}`;
+  $('pin-assignment').textContent =
+    `PIN lists · Touch: ${config.listAssignment.touch}; Face: ${config.listAssignment.face}`;
 }
-function setMeter(m, f) { m.style.width = (Math.max(0, Math.min(1, f)) * 100).toFixed(0) + '%'; }
-function showDwell(idx, f) {
-  const c = cells[idx], lock = el.pad.parentElement.getBoundingClientRect(), r = c.getBoundingClientRect();
-  el.dwell.style.display = 'block';
-  el.dwell.style.left = (r.right - lock.left - 30) + 'px'; el.dwell.style.top = (r.top - lock.top - 4) + 'px';
-  el.dwellArc.style.strokeDashoffset = (94.25 * (1 - f)).toFixed(2) + 'px';
-}
-function hideDwell() { el.dwell.style.display = 'none'; }
 
-// camera + face-api.js
-async function initCamera() {
-  if (S.faceReady) return true;
-  el.camMsg.textContent = 'Loading face model…'; el.camMsg.style.display = 'flex';
+function readSessions() {
+  const raw = localStorage.getItem(STORE_KEY);
+  if (!raw) return [];
+  const sessions = JSON.parse(raw);
+  if (!Array.isArray(sessions)) throw new Error('Saved data is not a session list.');
+  return sessions;
+}
+
+function setStorageError(error) {
+  storageError = `Saved data problem: ${error.message}`;
+  console.error(storageError);
+  if (el.savedInfo) el.savedInfo.textContent = storageError;
+  if (el.taskError && S.flow === 'task') el.taskError.textContent = storageError;
+}
+
+function captureProgress() {
+  return {
+    flow: S.flow,
+    instructionKind: S.instructionKind,
+    stage: S.stage,
+    block: S.block,
+    conditionPosition: S.conditionPosition,
+    practiceOrder: S.practiceOrder.slice(),
+    practicePosition: S.practicePosition,
+    walkthroughShown: S.walkthroughShown,
+    conditionCode: S.conditionCode,
+    technique: S.technique,
+    pinLength: S.pinLength,
+    trials: S.trials,
+    trialIndex: S.trialIndex,
+    pendingRepeats: S.pendingRepeats,
+    repeatCursor: S.repeatCursor,
+    usedPins: {
+      touch: [...S.usedPins.touch],
+      face: [...S.usedPins.face],
+    },
+    extraPracticeByCondition: { ...S.extraPracticeByCondition },
+    phase: S.phase,
+    pin: S.pin.slice(),
+    deleteCount: S.deleteCount,
+    trialStartedAtMs: S.trialStartedAtMs,
+    countdownEndsAtMs: S.countdownEndsAtMs,
+    currentOutcome: S.currentOutcome,
+    currentRowIndex: S.currentRowIndex,
+    invalidCurrent: S.invalidCurrent,
+    invalidReason: S.invalidReason,
+    pendingInterventionIndex: S.pendingInterventionIndex,
+    breakEndsAtMs: S.breakEndsAtMs,
+    resumePending: S.resumePending,
+  };
+}
+
+function refreshSavedInfo() {
+  if (!el.savedInfo) return;
   try {
-    if (typeof faceapi === 'undefined') throw new Error('face-api.js did not load');
-    await faceapi.nets.tinyFaceDetector.loadFromUri('models');
-    await faceapi.nets.faceLandmark68Net.loadFromUri('models');
-    const stream = await navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480, facingMode: 'user' }, audio: false });
-    el.video.srcObject = stream;
-    await new Promise(r => { if (el.video.readyState >= 2) r(); else el.video.onloadeddata = r; });
-    S.faceReady = true; el.camMsg.style.display = 'none';
+    const sessions = readSessions();
+    storageError = '';
+    const rows = sessions.reduce((sum, session) => sum + (session.rows || []).length, 0);
+    el.savedInfo.textContent = sessions.length
+      ? `${sessions.length} saved session(s) · ${rows} trial rows in this browser.`
+      : 'No saved data in this browser yet.';
+  } catch (error) {
+    setStorageError(error);
+  }
+}
+
+function saveSession() {
+  if (!S.session) return false;
+  try {
+    S.session.progress = captureProgress();
+    const sessions = readSessions();
+    const index = sessions.findIndex(session => session.session_id === S.session.session_id);
+    if (index >= 0) sessions[index] = S.session;
+    else sessions.push(S.session);
+    localStorage.setItem(STORE_KEY, JSON.stringify(sessions));
+    storageError = '';
+    refreshSavedInfo();
     return true;
-  } catch (e) {
-    console.warn('Face tracking unavailable.', e);
-    el.camMsg.textContent = 'Webcam face tracking could not start (' + (e.message || e.name) + '). Real sessions require a working webcam.';
+  } catch (error) {
+    setStorageError(error);
     return false;
   }
 }
-const detOpts = () => new faceapi.TinyFaceDetectorOptions({ inputSize: 224, scoreThreshold: 0.5 });
-async function faceLoop() {
-  if (S.faceLoopOn) return; S.faceLoopOn = true;
-  const ctx = el.overlay.getContext('2d');
-  while (S.cond === 'face' && S.faceSrc === 'camera' && S.faceReady && document.querySelector('#screen-task.active')) {
-    const vw = el.video.videoWidth, vh = el.video.videoHeight;
-    let res = null;
-    try { res = await faceapi.detectSingleFace(el.video, detOpts()).withFaceLandmarks(); } catch (e) { console.warn(e); }
-    const h = S.head;
-    ctx.clearRect(0, 0, 320, 240);
-    drawBox(ctx);
-    if (res) {
-      const p = res.landmarks.positions, box = res.detection.box;
-      const nose = p[30];
-      const inH = Math.hypot(p[62].x - p[66].x, p[62].y - p[66].y), inW = Math.hypot(p[60].x - p[64].x, p[60].y - p[64].y);
-      h.mouth = inH / Math.max(inW, 1);
-      h.nx = 1 - nose.x / vw; h.ny = nose.y / vh; h.faceW = box.width / vw;
-      const jawL = p[0].x, jawR = p[16].x;                                  // face edges at ear level
-      h.yaw = (nose.x - (jawL + jawR) / 2) / Math.max(Math.abs(jawR - jawL), 1);
-      // overlay is mirrored by CSS, so draw in raw camera coordinates
-      ctx.strokeStyle = 'rgba(52,211,153,.8)'; ctx.lineWidth = 1.5;
-      ctx.strokeRect(box.x / vw * 320, box.y / vh * 240, box.width / vw * 320, box.height / vh * 240);
-      ctx.fillStyle = '#fbbf24'; ctx.beginPath(); ctx.arc(nose.x / vw * 320, nose.y / vh * 240, 5, 0, 7); ctx.fill();
-      ctx.fillStyle = h.mouth > MOUTH_OPEN ? '#f87171' : '#93c5fd';
-      [60, 62, 64, 66].forEach(i => { ctx.beginPath(); ctx.arc(p[i].x / vw * 320, p[i].y / vh * 240, 2.2, 0, 7); ctx.fill(); });
-    } else { h.nx = h.ny = h.yaw = null; h.mouth = 0; }
-    S.frames = (S.frames || 0) + 1;
-    faceStep(performance.now());
-    await new Promise(r => setTimeout(r, 15));
-  }
-  S.faceLoopOn = false;
-}
-function drawBox(ctx) {   // the 3x4 control region, drawn mirrored so it matches the mirrored video
-  const x0 = (1 - BOX.x1) * 320, x1 = (1 - BOX.x0) * 320, y0 = BOX.y0 * 240, y1 = BOX.y1 * 240;
-  ctx.strokeStyle = 'rgba(255,255,255,.45)'; ctx.lineWidth = 1;
-  for (let i = 0; i <= 3; i++) { const x = x0 + (x1 - x0) * i / 3; ctx.beginPath(); ctx.moveTo(x, y0); ctx.lineTo(x, y1); ctx.stroke(); }
-  for (let j = 0; j <= 4; j++) { const y = y0 + (y1 - y0) * j / 4; ctx.beginPath(); ctx.moveTo(x0, y); ctx.lineTo(x1, y); ctx.stroke(); }
-}
-// mouse simulation of the face channel (no camera / testing)
-let simTimer = null;
-function startSim() {
-  if (!DEBUG_SIMULATION) return;
-  el.camMsg.style.display = 'flex';
-  if (!/simulation/.test(el.camMsg.textContent)) el.camMsg.textContent = 'Mouse simulation: point at a digit on the keypad, hold M = open mouth to confirm, press X = head shake.';
-  clearInterval(simTimer);
-  simTimer = setInterval(() => { if (S.cond === 'face' && S.faceSrc === 'sim') faceStep(performance.now()); }, 16);
-}
-el.pad.addEventListener('pointermove', e => { const c = e.target.closest('.cell'); S.head.cell = c ? +c.dataset.idx : null; });
-el.pad.addEventListener('pointerleave', () => { S.head.cell = null; });
 
-// ------------------------------------------------------------ keyboard
-const keysDown = new Set();
-document.addEventListener('keydown', e => {
-  if (!$('screen-task').classList.contains('active')) return;
-  if (e.repeat && e.code !== 'KeyM') return;
-  if (e.key === 'Enter') {
-    e.preventDefault();
-    if (S.phase === 'waiting') startTrial();
-    else if (S.phase === 'done') nextTrial();
-    return;
-  }
-  if (e.code === 'KeyI') { e.preventDefault(); markInvalid(); return; }
-  if (S.cond === 'face' && S.faceSrc === 'sim') {
-    if (e.code === 'KeyM') { keysDown.add('M'); S.head.mouth = 0.7; }
-    if (e.code === 'KeyX' && !e.repeat) {
-      const now = performance.now();
-      if (now - S.lastShake >= SHAKE_COOLDOWN) { S.lastShake = now; deleteDigit(); }
+function pauseOtherActiveSessions() {
+  try {
+    const sessions = readSessions();
+    let changed = false;
+    for (const session of sessions) {
+      if (session.status === 'active') {
+        session.status = 'paused';
+        changed = true;
+      }
     }
+    if (changed) localStorage.setItem(STORE_KEY, JSON.stringify(sessions));
+  } catch (error) {
+    setStorageError(error);
   }
-});
-document.addEventListener('keyup', e => {
-  if (e.code === 'KeyM') { keysDown.delete('M'); S.head.mouth = 0.1; }
-});
-
-// ------------------------------------------------------------ experiment planning
-function participantNumber(pid) {
-  const match = pid.match(/\d+/);
-  if (!match) return null;
-  const number = Number(match[0]);
-  return Number.isInteger(number) && number > 0 ? number : null;
-}
-function orderGroupFor(pid) {
-  const number = participantNumber(pid);
-  if (number == null) return null;
-  return (number - 1) % ORDER_GROUPS.length;
-}
-function listAssignmentFor(number) {
-  return number % 2 === 0 ? { touch: 'list1', face: 'list2' } : { touch: 'list2', face: 'list1' };
-}
-function updateSetupPreview() {
-  const pid = $('pid').value.trim();
-  const number = participantNumber(pid);
-  const group = orderGroupFor(pid);
-  const error = $('setup-error');
-  const plannedOrder = $('planned-order');
-  const pinAssignment = $('pin-assignment');
-  if (number == null || group == null || !ORDER_GROUPS[group]) {
-    if (plannedOrder) plannedOrder.textContent = 'A positive participant number is required.';
-    if (pinAssignment) pinAssignment.textContent = 'Enter a valid ID to assign lists.';
-    error.textContent = pid ? 'Participant ID must contain a positive number (for example P01).' : '';
-    $('btn-start').disabled = true;
-    return null;
-  }
-  const order = ORDER_GROUPS[group].slice();
-  const assignment = listAssignmentFor(number);
-  if (plannedOrder) plannedOrder.textContent = `Group ${group}: ${order.map(code => `${code} ${CONDITION[code].label}`).join(' → ')}`;
-  if (pinAssignment) pinAssignment.textContent = `Touch: ${assignment.touch}; Face: ${assignment.face} (for both PIN lengths)`;
-  error.textContent = '';
-  $('btn-start').disabled = false;
-  return { number, group, order, assignment };
 }
 
-function makeSession(pid, number, group, order, assignment, id) {
+function refreshSavedSessions() {
+  try {
+    const sessions = readSessions();
+    const active = sessions
+      .filter(session => session.status === 'active' && session.progress)
+      .sort((left, right) => String(right.started_at).localeCompare(String(left.started_at)))[0];
+    if (!active) return;
+    const progress = active.progress;
+    const location = progress.conditionCode
+      ? `${progress.stage === 'face-practice' ? 'face practice' : `Block ${progress.block}`} · ${progress.conditionCode}`
+      : 'instructions';
+    if (!window.confirm(`Resume ${active.participant_id} (${location}) at the same trial?`)) return;
+    restoreSession(active);
+  } catch (error) {
+    setStorageError(error);
+  }
+}
+
+function restoreSession(session) {
+  const progress = session.progress;
+  S.session = session;
+  Object.assign(S, progress);
+  S.session = session;
+  S.usedPins = {
+    touch: new Set(progress.usedPins.touch),
+    face: new Set(progress.usedPins.face),
+  };
+  S.faceSrc = DEBUG_SIMULATION ? 'sim' : 'camera';
+  S.faceReady = false;
+  S.head = { cell: null, nx: null, ny: null, yaw: null, mouth: 0 };
+  S.mouthSince = null;
+  S.mouthLatched = false;
+  S.lockCell = null;
+  S.shakeHistory = [];
+  S.lastShakeAt = -Infinity;
+  stopTimers();
+  el.statusLine.textContent = `${session.participant_id} · resumed`;
+  switch (S.flow) {
+    case 'instructions':
+      renderInstructions();
+      break;
+    case 'walkthrough':
+      show('screen-walkthrough');
+      break;
+    case 'task':
+      restoreTask();
+      break;
+    case 'rating':
+      renderRating();
+      break;
+    case 'break':
+      show('screen-break');
+      startBreak();
+      break;
+    case 'finish':
+      renderFinish();
+      break;
+    default:
+      show('screen-setup');
+  }
+}
+
+function stopTimers() {
+  clearInterval(countdownTimer);
+  clearInterval(trialTimer);
+  clearInterval(breakTimer);
+  clearInterval(simTimer);
+  countdownTimer = null;
+  trialTimer = null;
+  breakTimer = null;
+  simTimer = null;
+}
+
+function createSession(pid, config) {
+  const now = new Date();
   return {
-    id: id || `${pid}_${Date.now()}`,
-    pid,
-    order: order.slice(),
-    orderGroup: group,
-    listAssignment: { ...assignment },
+    session_id: `${pid}_${now.getTime()}`,
+    participant_id: pid,
+    order_group: config.group,
+    order: config.order.slice(),
+    list_assignment: { ...config.listAssignment },
+    pilot: config.pilot,
+    synthetic: 0,
+    agreement: 1,
+    agreement_timestamp_iso: now.toISOString(),
+    started_at: now.toISOString(),
+    status: 'active',
     rows: [],
     ratings: [],
-    started: new Date().toISOString(),
+    researcher_interventions: [],
+    progress: null,
   };
 }
 
-function makeConditionTrials(session, code, practice, blockNo, usedPins) {
-  const condition = CONDITION[code];
-  const listId = practice ? 'practice' : session.listAssignment[condition.technique];
-  const pool = practice
-    ? PIN_LISTS[`practice${condition.pinLength}`]
-    : PIN_LISTS[`${listId}-${condition.pinLength}`];
-  const first = practice ? 0 : (blockNo - 1) * TRIALS_PER_COND_PER_BLOCK;
-  const count = practice ? PRACTICE_PER_COND : TRIALS_PER_COND_PER_BLOCK;
-  const trials = [];
-  for (let i = 0; i < count; i++) {
-    const pin = pool[first + i];
-    if (!pin) throw new Error(`PIN list ${listId} is too short for condition ${code}`);
-    usedPins[condition.technique].add(pin);
-    trials.push({ pin, practice, pin_list_id: listId, isRepeat: false });
-  }
-  const seedLabel = practice ? 'practice' : `block-${blockNo}`;
-  const rnd = mulberry32(seedOf(`${session.pid}|${seedLabel}|${code}`));
-  return shuffle(trials, rnd);
+function setCameraStatus(message, state) {
+  const status = el.cameraStatus;
+  if (!status) return;
+  status.className = `camera-status ${state || ''}`.trim();
+  status.querySelector('span').textContent = message;
 }
 
-function nextRepeatPin(trial) {
-  const condition = CONDITION[S.conditionCode];
-  const listId = trial.practice ? 'practice' : trial.pin_list_id;
+function setStatus(kind, text) {
+  el.lockStatus.className = `lock-status ${kind}`;
+  el.lockStatus.textContent = text;
+}
+
+function setMeter(meter, value) {
+  if (!meter) return;
+  meter.style.width = `${Math.max(0, Math.min(1, value)) * 100}%`;
+}
+
+function renderDots() {
+  [...el.dots.children].forEach((dot, index) => {
+    dot.classList.toggle('on', index < S.pin.length);
+    dot.classList.toggle('hidden', index >= S.pinLength);
+  });
+}
+
+function setHover(index) {
+  [...el.pad.children].forEach((cell, cellIndex) => {
+    cell.classList.toggle('hover', index === cellIndex);
+  });
+}
+
+function flashCell(key) {
+  const cell = [...el.pad.children].find(button => button.dataset.key === key);
+  if (!cell) return;
+  cell.classList.add('pressed');
+  setTimeout(() => cell.classList.remove('pressed'), 150);
+}
+
+function createKeypad() {
+  KEYS.forEach((key, index) => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = `cell${key === '' ? ' blank' : ''}${key === '⌫' ? ' fn' : ''}`;
+    button.textContent = key;
+    button.dataset.key = key;
+    button.dataset.index = String(index);
+    button.setAttribute('aria-label', key === '⌫' ? 'Delete last digit' : key || 'Blank');
+    button.disabled = key === '';
+    el.pad.appendChild(button);
+  });
+  for (let index = 0; index < 6; index++) el.dots.appendChild(document.createElement('span'));
+}
+
+function isIOSDevice() {
+  return /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+}
+
+function showCsvFallback(filename, text) {
+  el.csvFallback.classList.remove('hidden');
+  el.csvFallbackLabel.textContent = `${filename} · select and copy`;
+  el.csvFallbackText.value = text;
+  el.csvFallbackText.focus();
+  el.csvFallbackText.select();
+}
+
+function downloadCsv(filename, text) {
+  try {
+    const url = URL.createObjectURL(new Blob([text], { type: 'text/csv;charset=utf-8' }));
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = filename;
+    anchor.rel = 'noopener';
+    anchor.style.display = 'none';
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+  } catch (error) {
+    console.error(`CSV download failed: ${error.message}`);
+    $('finish-prompt').textContent = `Download unavailable (${error.message}). Copy the CSV text below instead.`;
+  }
+  if (isIOSDevice()) showCsvFallback(filename, text);
+}
+
+function csvEscape(value) {
+  const text = value == null ? '' : String(value);
+  return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+}
+
+function toCSV(rows, columns) {
+  return [columns.join(',')]
+    .concat(rows.map(row => columns.map(column => csvEscape(row[column])).join(',')))
+    .join('\r\n');
+}
+
+function trialCSV() {
+  return toCSV(S.session ? S.session.rows : [], TRIAL_COLUMNS);
+}
+
+function ratingCSV() {
+  return toCSV(S.session ? S.session.ratings : [], RATING_COLUMNS);
+}
+
+function downloadCurrentCSV(kind) {
+  if (!S.session) return;
+  const isTrials = kind === 'trials';
+  const filename = `${S.session.participant_id}_${kind}.csv`;
+  const contents = isTrials ? trialCSV() : ratingCSV();
+  downloadCsv(filename, contents);
+}
+
+function beginAgreement() {
+  const pid = el.pid.value;
+  if (!participantConfig(pid)) {
+    el.setupError.textContent = 'Select a participant ID before continuing.';
+    return;
+  }
+  el.agreement.checked = false;
+  el.agreementStart.disabled = true;
+  $('agreement-error').textContent = '';
+  show('screen-consent');
+}
+
+function startNewSession() {
+  if (!el.agreement.checked) {
+    $('agreement-error').textContent = 'Agreement is required to continue.';
+    return;
+  }
+  const pid = el.pid.value;
+  const config = participantConfig(pid);
+  if (!config) {
+    show('screen-setup');
+    el.setupError.textContent = 'Select a valid participant ID.';
+    return;
+  }
+  pauseOtherActiveSessions();
+  S.session = createSession(pid, config);
+  S.flow = 'instructions';
+  S.instructionKind = 'overview';
+  S.stage = 'face-practice';
+  S.block = 1;
+  S.conditionPosition = 0;
+  S.practiceOrder = config.order.filter(code => CONDITION[code].technique === 'face');
+  S.practicePosition = 0;
+  S.walkthroughShown = false;
+  S.extraPracticeByCondition = { C: 0, D: 0 };
+  S.usedPins = { touch: new Set(), face: new Set() };
+  S.resumePending = false;
+  el.statusLine.textContent = pid;
+  saveSession();
+  renderInstructions();
+}
+
+function buildPracticeTrials(code, extraCount, participantId) {
+  const condition = CONDITION[code];
+  const pool = PIN_LISTS[`practice${condition.pinLength}`];
+  const trials = Array.from({ length: FACE_PRACTICE_TRIALS + extraCount }, (_, index) => ({
+    pin: pool[index],
+    pinListId: 'practice',
+    practice: true,
+    extraPractice: index >= FACE_PRACTICE_TRIALS,
+    repeatQueued: false,
+  }));
+  return shuffle(trials, mulberry32(seedOf(`${participantId}|face-practice|${code}`)))
+    .map((trial, index) => ({ ...trial, trialInSet: index + 1 }));
+}
+
+function buildMainTrials(code, block) {
+  const condition = CONDITION[code];
+  const listId = S.session.list_assignment[condition.technique];
+  const pool = PIN_LISTS[`${listId}-${condition.pinLength}`];
+  const first = (block - 1) * MAIN_TRIALS_PER_BLOCK;
+  const trials = Array.from({ length: MAIN_TRIALS_PER_BLOCK }, (_, index) => {
+    const pin = pool[first + index];
+    if (!pin) throw new Error(`PIN list ${listId} has no trial ${first + index + 1}.`);
+    S.usedPins[condition.technique].add(pin);
+    return {
+      pin,
+      pinListId: listId,
+      practice: false,
+      extraPractice: false,
+      trialInSet: index + 1,
+      repeatQueued: false,
+    };
+  });
+  return shuffle(trials, mulberry32(seedOf(`${S.session.participant_id}|block-${block}|${code}`)))
+    .map((trial, index) => ({ ...trial, trialInSet: index + 1 }));
+}
+
+function setCondition(code) {
+  S.conditionCode = code;
+  S.technique = CONDITION[code].technique;
+  S.pinLength = CONDITION[code].pinLength;
+  el.conditionLabel.textContent = CONDITION[code].label;
+  el.panelFace.classList.toggle('hidden', S.technique !== 'face');
+  el.panelTouch.classList.toggle('hidden', S.technique !== 'touch');
+  if (S.technique === 'touch') {
+    setCameraStatus('Camera idle', '');
+    setHover(null);
+  } else if (S.faceSrc === 'sim') {
+    setCameraStatus('Debug simulation', 'searching');
+  }
+}
+
+function resetTrialState() {
+  S.phase = 'waiting';
+  S.pin = [];
+  S.deleteCount = 0;
+  S.trialStartedAtMs = 0;
+  S.countdownEndsAtMs = 0;
+  S.currentOutcome = '';
+  S.currentRowIndex = null;
+  S.invalidCurrent = false;
+  S.invalidReason = '';
+  S.pendingInterventionIndex = null;
+  S.mouthSince = null;
+  S.mouthLatched = S.head.mouth > MOUTH_CLOSE;
+  S.lockCell = null;
+  S.shakeHistory = [];
+  S.lastShakeAt = -Infinity;
+}
+
+function displayTask() {
+  const trial = S.trials[S.trialIndex];
+  if (!trial) throw new Error('The active condition has no current trial.');
+  el.target.textContent = trial.pin;
+  el.trialLabel.textContent = `${S.stage === 'face-practice' ? 'Face practice' : `Block ${S.block}`} · Trial ${trial.trialInSet}`;
+  el.taskError.textContent = '';
+  el.feedback.textContent = '';
+  el.feedback.className = 'feedback';
+  el.clock.textContent = '0.0 s';
+  el.countdown.classList.add('hidden');
+  setStatus('ready', 'Locked');
+  renderDots();
+  updateTaskActions();
+}
+
+function updateTaskActions() {
+  const waiting = S.phase === 'waiting';
+  const counting = S.phase === 'countdown';
+  const active = S.phase === 'input';
+  const done = S.phase === 'done';
+  el.startTrial.classList.toggle('hidden', !waiting);
+  el.startTrial.disabled = !waiting;
+  el.nextTrial.classList.toggle('hidden', !done);
+  const invalidAllowed = active || (done && S.currentOutcome === 'correct');
+  el.invalid.disabled = !invalidAllowed || S.invalidCurrent;
+  el.invalid.classList.toggle('flagged', S.invalidCurrent);
+  el.countdown.classList.toggle('hidden', !counting);
+  el.countdown.setAttribute('aria-hidden', String(!counting));
+}
+
+async function enterTask(resume) {
+  if (S.technique === 'face' && S.faceSrc === 'camera') {
+    const ready = await ensureCamera();
+    if (!ready) {
+      el.instrError.textContent = S.cameraError || 'Webcam face tracking is required. Allow camera access, then try again.';
+      return false;
+    }
+  }
+  S.resumePending = false;
+  if (!resume) resetTrialState();
+  S.flow = 'task';
+  show('screen-task');
+  setCondition(S.conditionCode);
+  displayTask();
+  if (S.technique === 'face') {
+    if (S.faceSrc === 'sim') startSimulation();
+    else startFaceLoop();
+  }
+  if (S.phase === 'countdown') runCountdown();
+  else if (S.phase === 'input') runTrialTimer();
+  else if (S.phase === 'done') renderCompletedTrial();
+  saveSession();
+  return true;
+}
+
+function renderInstructions() {
+  show('screen-instructions');
+  el.instrError.textContent = '';
+  el.extraControls.classList.add('hidden');
+  if (S.instructionKind === 'overview') {
+    el.instrStep.textContent = 'SESSION INSTRUCTIONS';
+    el.instrTitle.textContent = 'What to expect';
+    el.instrBody.innerHTML =
+      '<p>First, complete one face practice trial for each face condition in the participant’s order. Extra face practice can be added if needed.</p>' +
+      '<p>Then complete two blocks in the assigned order. Each condition has three trials, followed by a 1–7 ease rating. A two-minute break separates the blocks.</p>' +
+      '<p>Touch trials use the on-screen keypad. Face trials require the front camera. The target PIN remains visible during each trial.</p>';
+    el.beginSet.textContent = 'Begin face practice';
+    return;
+  }
+  if (S.instructionKind === 'practice') {
+    const code = S.practiceOrder[S.practicePosition];
+    const extraCount = S.extraPracticeByCondition[code];
+    el.instrStep.textContent = `FACE PRACTICE · ${S.practicePosition + 1} OF ${S.practiceOrder.length}`;
+    el.instrTitle.textContent = CONDITION[code].label;
+    el.instrBody.innerHTML =
+      '<p>This condition has one required practice trial. The practice PIN is separate from all main-trial PINs and will not be included in the ease rating.</p>' +
+      '<p>Move your head to select a digit, open your mouth to confirm, and close it before the next digit. Shake your head or select ⌫ and confirm to delete.</p>';
+    el.extraControls.classList.remove('hidden');
+    el.addPractice.disabled = extraCount >= MAX_EXTRA_FACE_PRACTICE;
+    el.addPractice.textContent = `Add extra practice trial (${extraCount}/${MAX_EXTRA_FACE_PRACTICE})`;
+    el.extraCount.textContent = extraCount
+      ? `${extraCount} extra practice trial(s) added for this condition.`
+      : 'Optional; up to two per face condition.';
+    el.beginSet.textContent = 'Begin face practice';
+    return;
+  }
+  const code = S.session.order[S.conditionPosition];
+  const condition = CONDITION[code];
+  el.instrStep.textContent = `BLOCK ${S.block} · CONDITION ${S.conditionPosition + 1} OF 4`;
+  el.instrTitle.textContent = condition.label;
+  el.instrBody.innerHTML = condition.technique === 'touch'
+    ? '<p>Tap the keypad digits to enter each visible PIN. Use ⌫ to delete before submission. The trial ends as soon as the required number of digits is entered.</p><p>After three trials, rate how easy the condition was.</p>'
+    : '<p>Use head movement to select a digit. Open your mouth for about 0.3 seconds to confirm it, then close it before confirming another digit. Shake your head or select ⌫ to delete.</p><p>After three trials, rate how easy the condition was.</p>';
+  el.beginSet.textContent = condition.technique === 'face' ? 'Check camera and begin' : 'Begin touch condition';
+}
+
+function beginFacePractice() {
+  S.practicePosition = 0;
+  presentPracticeCondition();
+}
+
+function presentPracticeCondition() {
+  if (S.practicePosition >= S.practiceOrder.length) {
+    beginBlockOne();
+    return;
+  }
+  const code = S.practiceOrder[S.practicePosition];
+  S.stage = 'face-practice';
+  S.conditionCode = code;
+  S.technique = 'face';
+  S.pinLength = CONDITION[code].pinLength;
+  S.trials = buildPracticeTrials(code, S.extraPracticeByCondition[code], S.session.participant_id);
+  S.trialIndex = 0;
+  S.pendingRepeats = [];
+  S.repeatCursor = {};
+  resetTrialState();
+  S.instructionKind = 'practice';
+  S.flow = 'instructions';
+  saveSession();
+  renderInstructions();
+}
+
+function beginBlockOne() {
+  S.stage = 'main';
+  S.block = 1;
+  S.conditionPosition = 0;
+  S.walkthroughShown = false;
+  presentMainCondition();
+}
+
+function presentMainCondition() {
+  if (S.conditionPosition >= S.session.order.length) {
+    if (S.block === 1) {
+      S.flow = 'break';
+      S.breakEndsAtMs = Date.now() + BREAK_MS;
+      saveSession();
+      show('screen-break');
+      startBreak();
+    } else {
+      completeSession();
+    }
+    return;
+  }
+  const code = S.session.order[S.conditionPosition];
+  const condition = CONDITION[code];
+  S.stage = 'main';
+  S.conditionCode = code;
+  S.technique = condition.technique;
+  S.pinLength = condition.pinLength;
+  S.trials = buildMainTrials(code, S.block);
+  S.trialIndex = 0;
+  S.pendingRepeats = [];
+  S.repeatCursor = {};
+  resetTrialState();
+  if (S.block === 1 && condition.technique === 'touch' && !S.walkthroughShown) {
+    S.flow = 'walkthrough';
+    saveSession();
+    show('screen-walkthrough');
+    return;
+  }
+  S.flow = 'instructions';
+  S.instructionKind = 'main';
+  saveSession();
+  renderInstructions();
+}
+
+function addExtraPractice() {
+  if (S.instructionKind !== 'practice') return;
+  const code = S.practiceOrder[S.practicePosition];
+  const count = S.extraPracticeByCondition[code];
+  if (count >= MAX_EXTRA_FACE_PRACTICE) return;
+  S.extraPracticeByCondition[code]++;
+  S.trials = buildPracticeTrials(code, S.extraPracticeByCondition[code], S.session.participant_id);
+  saveSession();
+  renderInstructions();
+}
+
+function continueInstructions() {
+  if (S.instructionKind === 'overview') {
+    beginFacePractice();
+    return;
+  }
+  const resume = Boolean(S.resumePending);
+  enterTask(resume).then(entered => {
+    if (entered) S.resumePending = false;
+  });
+}
+
+function continueWalkthrough() {
+  S.walkthroughShown = true;
+  S.flow = 'instructions';
+  S.instructionKind = 'main';
+  saveSession();
+  renderInstructions();
+}
+
+function startTrial() {
+  if (S.phase !== 'waiting') return;
+  if (S.technique === 'face' && S.faceSrc === 'camera' && !S.faceReady) {
+    el.taskError.textContent = 'Webcam unavailable. Return to the condition instructions and retry camera access; the trial has not started.';
+    return;
+  }
+  S.phase = 'countdown';
+  S.countdownEndsAtMs = Date.now() + 3000;
+  S.currentOutcome = '';
+  S.invalidCurrent = false;
+  S.invalidReason = '';
+  el.taskError.textContent = '';
+  updateTaskActions();
+  saveSession();
+  runCountdown();
+}
+
+function runCountdown() {
+  clearInterval(countdownTimer);
+  if (S.phase !== 'countdown') return;
+  const tick = () => {
+    const remaining = S.countdownEndsAtMs - Date.now();
+    if (remaining <= 0) {
+      clearInterval(countdownTimer);
+      countdownTimer = null;
+      activateTrial();
+      return;
+    }
+    el.countdown.textContent = String(Math.ceil(remaining / 1000));
+  };
+  tick();
+  if (S.phase === 'countdown') countdownTimer = setInterval(tick, 100);
+}
+
+function activateTrial() {
+  if (S.phase !== 'countdown') return;
+  if (S.technique === 'face' && S.faceSrc === 'camera' && !S.faceReady) {
+    S.phase = 'waiting';
+    el.taskError.textContent = 'Webcam tracking is unavailable. The trial has not started.';
+    updateTaskActions();
+    saveSession();
+    return;
+  }
+  S.phase = 'input';
+  S.trialStartedAtMs = Date.now();
+  S.countdownEndsAtMs = 0;
+  S.mouthLatched = S.head.mouth > MOUTH_CLOSE;
+  setStatus('input', 'Inputting');
+  el.countdown.classList.add('hidden');
+  updateTaskActions();
+  saveSession();
+  runTrialTimer();
+}
+
+function runTrialTimer() {
+  clearInterval(trialTimer);
+  if (S.phase !== 'input' || !S.trialStartedAtMs) return;
+  const tick = () => {
+    const elapsed = Date.now() - S.trialStartedAtMs;
+    el.clock.textContent = `${(Math.min(elapsed, TRIAL_TIMEOUT_MS) / 1000).toFixed(1)} s`;
+    if (elapsed >= TRIAL_TIMEOUT_MS) finishTrial('timeout');
+  };
+  tick();
+  if (S.phase === 'input') trialTimer = setInterval(tick, 100);
+}
+
+function enterDigit(digit) {
+  if (S.phase !== 'input') return;
+  const position = S.pin.length;
+  S.pin.push(String(digit));
+  flashCell(String(digit));
+  renderDots();
+  saveSession();
+  if (S.pin.length >= S.pinLength) {
+    finishTrial(S.pin.join('') === S.trials[S.trialIndex].pin ? 'correct' : 'incorrect');
+  } else if (String(digit) !== S.trials[S.trialIndex].pin[position]) {
+    setStatus('input', 'Inputting');
+  }
+}
+
+function deleteDigit() {
+  if (S.phase !== 'input' || !S.pin.length) return;
+  S.pin.pop();
+  S.deleteCount++;
+  flashCell('⌫');
+  renderDots();
+  saveSession();
+}
+
+function touchPress(key) {
+  if (S.phase !== 'input' || key === '') return;
+  if (S.technique !== 'touch') return;
+  if (key === '⌫') deleteDigit();
+  else enterDigit(key);
+}
+
+function headToCell(nx, ny) {
+  if (nx == null || ny == null) return null;
+  const column = (nx - FACE_BOX.x0) / (FACE_BOX.x1 - FACE_BOX.x0);
+  const row = (ny - FACE_BOX.y0) / (FACE_BOX.y1 - FACE_BOX.y0);
+  if (column < 0 || column >= 1 || row < 0 || row >= 1) return null;
+  return Math.floor(row * 4) * 3 + Math.floor(column * 3);
+}
+
+function detectHeadShake(now, yaw) {
+  if (yaw == null) return false;
+  S.shakeHistory.push({ time: now, yaw });
+  while (S.shakeHistory.length && now - S.shakeHistory[0].time > SHAKE_WIN_MS) S.shakeHistory.shift();
+  if (now - S.lastShakeAt < SHAKE_COOLDOWN_MS || S.shakeHistory.length < 3) {
+    setMeter(el.trackingMeter, 0);
+    return false;
+  }
+  const yaws = S.shakeHistory.map(point => point.yaw);
+  const range = Math.max(...yaws) - Math.min(...yaws);
+  let turns = 0;
+  let direction = 0;
+  for (let index = 1; index < yaws.length; index++) {
+    const delta = yaws[index] - yaws[index - 1];
+    if (Math.abs(delta) < 0.03) continue;
+    const nextDirection = Math.sign(delta);
+    if (direction && nextDirection !== direction) turns++;
+    direction = nextDirection;
+  }
+  setMeter(el.trackingMeter, Math.min(1, range / SHAKE_RANGE));
+  if (range > SHAKE_RANGE && turns >= SHAKE_TURNS) {
+    S.lastShakeAt = now;
+    S.shakeHistory = [];
+    return true;
+  }
+  return false;
+}
+
+function faceStep(now) {
+  if (S.technique !== 'face') return;
+  const cellIndex = S.faceSrc === 'sim' ? S.head.cell : headToCell(S.head.nx, S.head.ny);
+  setMeter(el.mouthMeter, Math.min(1, S.head.mouth / 0.9));
+  const shaken = S.faceSrc === 'sim' ? false : detectHeadShake(now, S.head.yaw);
+  if (S.phase !== 'input') {
+    setHover(cellIndex);
+    S.mouthSince = null;
+    return;
+  }
+  if (shaken) {
+    deleteDigit();
+    S.mouthSince = null;
+    setHover(cellIndex);
+    return;
+  }
+  if (now - S.lastShakeAt < SHAKE_COOLDOWN_MS) {
+    S.mouthSince = null;
+    return;
+  }
+  if (S.head.mouth > MOUTH_OPEN && !S.mouthLatched) {
+    if (S.mouthSince == null) {
+      S.mouthSince = now;
+      S.lockCell = cellIndex;
+    }
+    setHover(S.lockCell);
+    const key = S.lockCell == null ? '' : KEYS[S.lockCell];
+    if (!key) return;
+    if (now - S.mouthSince >= MOUTH_HOLD_MS) {
+      if (key === '⌫') deleteDigit();
+      else if (S.technique === 'face') enterDigit(key);
+      S.mouthLatched = true;
+      S.mouthSince = null;
+    }
+    return;
+  }
+  if (S.head.mouth <= MOUTH_OPEN) S.mouthSince = null;
+  if (S.head.mouth < MOUTH_CLOSE) S.mouthLatched = false;
+  setHover(cellIndex);
+}
+
+function startSimulation() {
+  if (!DEBUG_SIMULATION || S.faceSrc !== 'sim') return;
+  setCameraStatus('Debug simulation', 'searching');
+  clearInterval(simTimer);
+  simTimer = setInterval(() => {
+    if (S.flow === 'task' && S.technique === 'face' && S.faceSrc === 'sim') faceStep(performance.now());
+  }, 50);
+}
+
+function updateSimulationPointer(event) {
+  if (!DEBUG_SIMULATION || S.faceSrc !== 'sim') return;
+  const cell = event.target.closest('.cell');
+  S.head.cell = cell ? Number(cell.dataset.index) : null;
+}
+
+async function loadFaceModels() {
+  if (modelsLoaded) return;
+  if (!modelLoadPromise) {
+    modelLoadPromise = Promise.all([
+      faceapi.nets.tinyFaceDetector.loadFromUri('models'),
+      faceapi.nets.faceLandmark68Net.loadFromUri('models'),
+    ]).then(() => {
+      modelsLoaded = true;
+    }).catch(error => {
+      modelLoadPromise = null;
+      throw error;
+    });
+  }
+  await modelLoadPromise;
+}
+
+async function ensureCamera() {
+  if (S.faceSrc === 'sim' && DEBUG_SIMULATION) {
+    setCameraStatus('Debug simulation', 'searching');
+    return true;
+  }
+  if (S.faceReady && cameraStream && cameraStream.getTracks().some(track => track.readyState === 'live')) return true;
+  if (cameraInitPromise) return cameraInitPromise;
+  cameraInitPromise = (async () => {
+    let stream = null;
+    setCameraStatus('Requesting camera', 'searching');
+    S.cameraError = '';
+    try {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        throw new Error('Camera access requires HTTPS and a browser with webcam support.');
+      }
+      if (window.__faceApiLoadError || typeof faceapi === 'undefined') {
+        throw new Error('Local face-api.js did not load.');
+      }
+      stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } },
+        audio: false,
+      });
+      cameraStream = stream;
+      el.video.srcObject = stream;
+      el.video.muted = true;
+      el.video.playsInline = true;
+      await el.video.play();
+      await loadFaceModels();
+      S.faceReady = true;
+      for (const track of stream.getTracks()) {
+        track.addEventListener('ended', () => {
+          S.faceReady = false;
+          setCameraStatus('Camera disconnected', 'error');
+          if (S.flow === 'task') el.taskError.textContent = 'Webcam disconnected. Mark this trial invalid only if the interruption affected the measurement.';
+        });
+      }
+      setCameraStatus('Camera ready', 'ready');
+      return true;
+    } catch (error) {
+      if (stream) stream.getTracks().forEach(track => track.stop());
+      cameraStream = null;
+      S.faceReady = false;
+      S.cameraError = `Webcam unavailable: ${error.message}. Allow front-camera access and retry.`;
+      setCameraStatus('Camera unavailable', 'error');
+      console.error(S.cameraError, error);
+      return false;
+    } finally {
+      cameraInitPromise = null;
+    }
+  })();
+  return cameraInitPromise;
+}
+
+function startFaceLoop() {
+  if (faceLoopOn || !S.faceReady) return;
+  faceLoopOn = true;
+  const loop = async () => {
+    while (S.flow === 'task' && S.technique === 'face' && S.faceSrc === 'camera' && S.faceReady) {
+      try {
+        const detection = await faceapi.detectSingleFace(
+          el.video,
+          new faceapi.TinyFaceDetectorOptions({ inputSize: 224, scoreThreshold: 0.5 }),
+        ).withFaceLandmarks();
+        if (detection) {
+          const positions = detection.landmarks.positions;
+          const nose = positions[30];
+          const mouthHeight = Math.hypot(positions[62].x - positions[66].x, positions[62].y - positions[66].y);
+          const mouthWidth = Math.hypot(positions[60].x - positions[64].x, positions[60].y - positions[64].y);
+          const jawLeft = positions[0].x;
+          const jawRight = positions[16].x;
+          S.head.mouth = mouthHeight / Math.max(mouthWidth, 1);
+          S.head.nx = 1 - nose.x / el.video.videoWidth;
+          S.head.ny = nose.y / el.video.videoHeight;
+          S.head.yaw = (nose.x - (jawLeft + jawRight) / 2) / Math.max(Math.abs(jawRight - jawLeft), 1);
+          setCameraStatus('Face detected', 'ready');
+        } else {
+          S.head.nx = null;
+          S.head.ny = null;
+          S.head.yaw = null;
+          S.head.mouth = 0;
+          setCameraStatus('Looking for face', 'searching');
+        }
+        faceStep(performance.now());
+      } catch (error) {
+        console.error('Face tracking failed.', error);
+        S.head.nx = null;
+        S.head.ny = null;
+        S.head.yaw = null;
+        S.head.mouth = 0;
+        setCameraStatus('Tracking error', 'error');
+        el.taskError.textContent = 'Face tracking encountered an error. Ask the researcher to check the camera.';
+      }
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    faceLoopOn = false;
+  };
+  loop();
+}
+
+function stopCamera() {
+  if (cameraStream) cameraStream.getTracks().forEach(track => track.stop());
+  cameraStream = null;
+  S.faceReady = false;
+  if (el.video) el.video.srcObject = null;
+}
+
+function currentTrial() {
+  return S.trials[S.trialIndex] || null;
+}
+
+function scheduleRepeat(trial) {
+  if (!trial || trial.repeatQueued) return;
+  trial.repeatQueued = true;
+  const code = S.conditionCode;
+  const condition = CONDITION[code];
+  const listId = trial.pinListId;
+  const poolKey = `${condition.technique}-${condition.pinLength}-${listId}`;
+  if (S.repeatCursor[poolKey] == null) {
+    S.repeatCursor[poolKey] = trial.practice
+      ? FACE_PRACTICE_TRIALS + S.extraPracticeByCondition[code]
+      : BLOCKS * MAIN_TRIALS_PER_BLOCK;
+  }
   const pool = trial.practice
     ? PIN_LISTS[`practice${condition.pinLength}`]
     : PIN_LISTS[`${listId}-${condition.pinLength}`];
-  const key = `${condition.technique}-${condition.pinLength}-${listId}`;
-  if (S.repeatCursor[key] == null) {
-    S.repeatCursor[key] = trial.practice
-      ? PRACTICE_PER_COND
-      : BLOCKS * TRIALS_PER_COND_PER_BLOCK;
+  let pin = null;
+  while (S.repeatCursor[poolKey] < pool.length) {
+    const candidate = pool[S.repeatCursor[poolKey]++];
+    if (!S.usedPins[condition.technique].has(candidate)) {
+      S.usedPins[condition.technique].add(candidate);
+      pin = candidate;
+      break;
+    }
   }
-  while (S.repeatCursor[key] < pool.length) {
-    const pin = pool[S.repeatCursor[key]++];
-    if (S.usedPins[condition.technique].has(pin)) continue;
-    S.usedPins[condition.technique].add(pin);
-    return pin;
-  }
-  throw new Error(`No unused repeat PIN remains for ${condition.technique} ${condition.pinLength}`);
-}
-
-function scheduleRepeat() {
-  if (S.repeatScheduled || S.mode !== 'experiment') return;
-  const current = S.trials[S.trialIdx];
-  if (!current) return;
-  const pin = nextRepeatPin(current);
+  if (!pin) throw new Error(`No unused repeat PIN remains for ${condition.label}.`);
   S.pendingRepeats.push({
     pin,
-    practice: current.practice,
-    pin_list_id: current.pin_list_id,
-    isRepeat: true,
+    pinListId: listId,
+    practice: trial.practice,
+    extraPractice: trial.extraPractice,
+    trialInSet: S.trials.length + S.pendingRepeats.length + 1,
+    repeatQueued: false,
   });
-  S.repeatScheduled = true;
 }
 
-function markInvalid() {
-  if (S.mode !== 'experiment' || (S.phase !== 'input' && S.phase !== 'done') || S.invalidCurrent) return;
-  S.invalidCurrent = true;
-  el.invalidBtn.classList.add('flagged');
-  el.invalidBtn.textContent = 'Marked invalid';
-  if (S.phase === 'done' && S.currentRow) {
-    S.currentRow.invalid = 1;
-    scheduleRepeat();
-    saveSession();
-    el.feedback.textContent += ' · Invalid; a repeat is queued for this condition set.';
-  }
-}
-
-// ------------------------------------------------------------ trial flow
-let clockTimer = null;
-let countdownTimer = null;
-let breakTimer = null;
-function setCondition(cond) {
-  S.cond = cond;
-  el.cond.textContent = S.mode === 'experiment' && S.conditionCode
-    ? CONDITION[S.conditionCode].label
-    : COND_NAME[cond];
-  ['face', 'touch'].forEach(c => $('panel-' + c).classList.toggle('hidden', c !== cond));
-  el.pad.classList.toggle('touch', cond === 'touch');
-  setHover(null); hideDwell();
-  if (cond === 'face') {
-    if (S.faceSrc === 'camera') initCamera().then(ok => { if (ok) faceLoop(); });
-    else if (DEBUG_SIMULATION) startSim();
-  }
-}
-function prepareTrial() {
-  S.phase = 'waiting'; S.pin = []; S.errors = 0; S.deletions = 0;
-  S.tActivate = null; S.invalidCurrent = false; S.currentRow = null; S.repeatScheduled = false;
-  S.mouthSince = null; S.mouthLatched = S.head.mouth > MOUTH_CLOSE; S.dwellCell = null; S.lastTap = -Infinity; S.shakeHist = [];
-  if (S.mode === 'experiment') S.target = S.trials[S.trialIdx].pin;
-  el.target.textContent = S.target; renderDots();
-  setStatus('ready', 'Locked'); el.clock.textContent = '0.0 s'; el.feedback.textContent = ''; el.feedback.className = 'feedback';
-  el.countdown.classList.add('hidden'); el.countdown.textContent = '';
-  el.startBtn.disabled = false; el.startBtn.classList.remove('hidden');
-  el.nextBtn.classList.add('hidden');
-  el.invalidBtn.classList.toggle('hidden', S.mode !== 'experiment');
-  el.invalidBtn.disabled = true; el.invalidBtn.classList.remove('flagged'); el.invalidBtn.innerHTML = 'Flag invalid <span class="key">I</span>';
-  if (S.mode === 'experiment') {
-    const t = S.trials[S.trialIdx];
-    const total = S.trials.length;
-    el.trial.textContent = `${t.practice ? 'Practice' : `Trial ${S.trialIdx + 1}`} · ${S.trialIdx + 1} / ${total}`;
-  }
-}
-function startTrial() {
-  if (S.phase !== 'waiting') return;
-  S.phase = 'countdown';
-  el.startBtn.disabled = true;
-  el.startBtn.classList.add('hidden');
-  el.countdown.textContent = '3';
-  el.countdown.classList.remove('hidden');
-  let count = 3;
-  const tick = () => {
-    if (count > 1) {
-      count--;
-      el.countdown.textContent = String(count);
-      countdownTimer = setTimeout(tick, 1000);
-    } else {
-      countdownTimer = setTimeout(activateTrial, 1000);
-    }
+function addInterventionRecord(reason, notes) {
+  const trialIndex = S.currentRowIndex == null ? S.session.rows.length + 1 : S.currentRowIndex;
+  const record = {
+    trial_index: trialIndex,
+    condition: S.conditionCode,
+    block: S.stage === 'main' ? S.block : 0,
+    reason,
+    notes: notes.trim(),
+    timestamp_iso: new Date().toISOString(),
+    invalid_applied: false,
   };
-  countdownTimer = setTimeout(tick, 1000);
+  S.session.researcher_interventions.push(record);
+  S.pendingInterventionIndex = S.session.researcher_interventions.length - 1;
 }
-function activateTrial() {
-  el.countdown.classList.add('hidden');
-  el.countdown.textContent = '';
-  S.t0 = performance.now();
-  S.startISO = new Date().toISOString();
-  S.tActivate = 0;
-  S.phase = 'armed';
-  activate();
-  el.invalidBtn.disabled = S.mode !== 'experiment';
-  clearInterval(clockTimer);
-  clockTimer = setInterval(() => {
-    const ms = performance.now() - S.t0;
-    el.clock.textContent = (ms / 1000).toFixed(1) + ' s';
-    if (ms >= TRIAL_TIMEOUT && (S.phase === 'armed' || S.phase === 'input')) {
-      if (S.phase === 'armed') S.phase = 'input';
-      finishTrial('timeout');
-    }
-  }, 100);
+
+function applyInvalid(reason, notes) {
+  if (!(S.phase === 'input' || (S.phase === 'done' && S.currentOutcome === 'correct'))) return;
+  if (S.invalidCurrent) return;
+  S.invalidCurrent = true;
+  S.invalidReason = reason;
+  addInterventionRecord(reason, notes);
+  if (S.phase === 'done' && S.currentRowIndex != null) {
+    const row = S.session.rows[S.currentRowIndex - 1];
+    row.invalid = 1;
+    row.invalid_reason = reason;
+    const entry = S.session.researcher_interventions[S.pendingInterventionIndex];
+    entry.invalid_applied = true;
+    scheduleRepeat(currentTrial());
+    el.feedback.textContent += ' · Invalid; repeat queued at the end of this condition set.';
+  } else {
+    el.feedback.textContent = 'Researcher intervention recorded; its validity will be applied when this trial ends.';
+  }
+  updateTaskActions();
+  saveSession();
 }
+
+function openInvalidDialog() {
+  const eligible = S.phase === 'input' || (S.phase === 'done' && S.currentOutcome === 'correct');
+  if (!eligible || S.invalidCurrent) return;
+  $('invalid-error').textContent = '';
+  $('invalid-reason').value = '';
+  $('intervention-notes').value = '';
+  $('invalid-dialog').classList.remove('hidden');
+  $('invalid-reason').focus();
+}
+
+function closeInvalidDialog() {
+  $('invalid-dialog').classList.add('hidden');
+  el.invalid.focus();
+}
+
 function finishTrial(outcome) {
-  if (S.phase === 'done') return;
-  S.phase = 'done'; clearInterval(clockTimer); hideDwell(); setHover(null);
-  const dur = performance.now() - S.t0;
-  const statusText = outcome === 'correct' ? 'Unlocked' : (outcome === 'timeout' ? 'Timed out' : 'Error — wrong PIN');
-  setStatus(outcome === 'correct' ? 'ok' : 'error', statusText);
+  if (S.phase !== 'input') return;
+  clearInterval(trialTimer);
+  trialTimer = null;
+  const now = Date.now();
+  const timedOut = outcome === 'timeout';
+  const completionTime = timedOut
+    ? TRIAL_TIMEOUT_MS
+    : Math.min(TRIAL_TIMEOUT_MS, Math.max(0, now - S.trialStartedAtMs));
+  const trial = currentTrial();
+  const invalid = S.invalidCurrent && outcome === 'correct';
+  const invalidReason = invalid ? S.invalidReason : '';
+  const rowIndex = S.session.rows.length + 1;
+  const row = {
+    participant_id: S.session.participant_id,
+    order_group: S.session.order_group,
+    session_id: S.session.session_id,
+    condition: S.conditionCode,
+    technique: S.technique,
+    pin_length: S.pinLength,
+    block: S.stage === 'main' ? S.block : 0,
+    trial_in_set: trial.trialInSet,
+    trial_index: rowIndex,
+    is_practice: trial.practice ? 1 : 0,
+    extra_practice: trial.extraPractice ? 1 : 0,
+    target_pin: trial.pin,
+    entered_pin: S.pin.join(''),
+    correct: outcome === 'correct' ? 1 : 0,
+    timeout: timedOut ? 1 : 0,
+    completion_time_ms: completionTime,
+    delete_count: S.deleteCount,
+    invalid: invalid ? 1 : 0,
+    invalid_reason: invalidReason,
+    input_source: S.technique === 'touch' ? 'touch' : (S.faceSrc === 'sim' ? 'simulated' : 'camera'),
+    pilot: S.session.pilot,
+    synthetic: 0,
+    device: navigator.userAgent,
+    timestamp_iso: new Date(now).toISOString(),
+  };
+  S.session.rows.push(row);
+  S.currentRowIndex = rowIndex;
+  S.currentOutcome = outcome;
+  S.phase = 'done';
+  if (S.pendingInterventionIndex != null) {
+    S.session.researcher_interventions[S.pendingInterventionIndex].invalid_applied = invalid;
+    if (!invalid) {
+      S.invalidCurrent = false;
+      S.invalidReason = '';
+    }
+  }
+  if (invalid) scheduleRepeat(trial);
+  setStatus(outcome === 'correct' ? 'ok' : 'error', outcome === 'correct' ? 'PIN accepted' : timedOut ? 'Timed out' : 'Incorrect PIN');
+  el.feedback.className = `feedback ${outcome === 'correct' ? 'ok' : 'bad'}`;
   el.feedback.textContent = outcome === 'correct'
-    ? `Unlocked in ${(dur / 1000).toFixed(1)} s`
-    : (outcome === 'timeout' ? 'Time limit reached' : `Wrong PIN (${S.pin.join('')})`);
-  el.feedback.className = 'feedback ' + (outcome === 'correct' ? 'ok' : 'bad');
-  if (S.mode === 'experiment') logTrial(outcome, dur);
-  el.nextBtn.classList.remove('hidden');
-  el.invalidBtn.disabled = S.mode !== 'experiment' || S.invalidCurrent;
+    ? `Completed in ${(completionTime / 1000).toFixed(1)} s`
+    : timedOut
+      ? 'Time limit reached. This trial is unsuccessful.'
+      : 'Incorrect PIN. This trial is complete; there is no retry.';
+  if (S.pendingInterventionIndex != null && !invalid) {
+    el.feedback.textContent += ' The trial was not marked invalid because it was incorrect or timed out.';
+  }
+  updateTaskActions();
+  saveSession();
 }
+
 function nextTrial() {
-  if (S.mode !== 'experiment' || S.phase !== 'done') return;
-  S.trialIdx++;
-  if (S.trialIdx >= S.trials.length && S.pendingRepeats.length) {
+  if (S.phase !== 'done') return;
+  if (S.trialIndex + 1 < S.trials.length) {
+    S.trialIndex++;
+  } else if (S.pendingRepeats.length) {
     S.trials.push(...S.pendingRepeats);
     S.pendingRepeats = [];
-  }
-  if (S.trialIdx < S.trials.length) {
-    prepareTrial();
+    S.trialIndex++;
+  } else {
+    if (S.stage === 'face-practice') {
+      S.practicePosition++;
+      presentPracticeCondition();
+    } else showRating();
     return;
   }
-  if (S.stage === 'practice') {
-    S.orderIndex++;
-    beginNextSet();
-  } else showRating();
-}
-
-// ------------------------------------------------------------ experiment instructions and sets
-const INSTR = {
-  touch: '<p>Touch or click each digit on the keypad. <b>⌫</b> deletes the last digit. The keypad submits automatically after all digits are entered.</p>',
-  face: '<p><b>1. Select:</b> move your head so the highlight sits on a digit.</p><p><b>2. Confirm:</b> open your mouth for about 0.3 seconds to enter the highlighted digit, then close it before the next digit. Open and close twice for a repeated digit.</p><p><b>3. Delete:</b> shake your head, or select <b>⌫</b> and open your mouth.</p>' +
-    (DEBUG_SIMULATION ? '<p class="muted">Debug simulation: point at a digit, hold <span class="key">M</span> to confirm, and press <span class="key">X</span> to delete.</p>' : ''),
-};
-function beginNextSet() {
-  if (S.stage === 'practice' && S.orderIndex >= S.session.order.length) {
-    S.stage = 'main';
-    S.blockNo = 1;
-    S.orderIndex = 0;
-  }
-  if (S.stage === 'main' && S.orderIndex >= S.session.order.length) {
-    if (S.blockNo < BLOCKS) {
-      S.blockNo++;
-      S.orderIndex = 0;
-      startBreak();
-    } else endSession();
-    return;
-  }
-  const code = S.session.order[S.orderIndex];
-  const condition = CONDITION[code];
-  S.conditionCode = code;
-  S.cond = condition.technique;
-  S.pinLength = condition.pinLength;
-  S.currentSetPractice = S.stage === 'practice';
-  S.currentSetRows = [];
-  S.pendingRepeats = [];
-  S.repeatCursor = {};
-  S.trials = makeConditionTrials(
-    S.session,
-    code,
-    S.currentSetPractice,
-    S.blockNo,
-    S.usedPins,
-  );
-  S.trialIdx = 0;
-  $('instr-step').textContent = S.currentSetPractice
-    ? `Practice · condition ${code} of 4`
-    : `Block ${S.blockNo} of ${BLOCKS} · condition ${code}`;
-  $('instr-title').textContent = condition.label;
-  $('instr-body').innerHTML = INSTR[condition.technique] +
-    `<p>${S.currentSetPractice ? `${PRACTICE_PER_COND} practice trials.` : `${TRIALS_PER_COND_PER_BLOCK} trials, followed by an ease-of-use rating.`}</p>` +
-    '<p class="muted">The target PIN remains visible during entry. Press <span class="key">I</span> or select “Flag invalid” during or after a trial to queue a repeat at the end of this condition set.</p>';
-  show('screen-instr');
-}
-$('btn-begin').onclick = () => {
-  show('screen-task');
-  setCondition(S.cond);
-  prepareTrial();
-  el.statusLine.textContent = `Participant ${S.session.pid}`;
-};
-function startExperiment() {
-  const pid = $('pid').value.trim();
-  const setup = updateSetupPreview();
-  if (!setup) return;
-  S.faceSrc = DEBUG_SIMULATION ? 'sim' : 'camera';
-  S.session = makeSession(pid, setup.number, setup.group, setup.order, setup.assignment);
-  S.mode = 'experiment';
-  S.stage = 'practice';
-  S.blockNo = 0;
-  S.orderIndex = 0;
-  S.usedPins = { touch: new Set(), face: new Set() };
-  saveSession();
-  beginNextSet();
-}
-function buildTrialRow(data) {
-  const { session, conditionCode, trial, trialNo, blockNo, outcome, userResponse, startTime, endTime, durationMs, errors, deletions, activationMs, invalid, easeRating, inputSource, trialGlobal, synthetic } = data;
-  const condition = CONDITION[conditionCode];
-  return {
-    participant_id: session.pid,
-    technique: condition.technique,
-    condition_1: condition.technique,
-    condition_2: condition.pinLength,
-    trial_no: trialNo,
-    block_no: blockNo,
-    task_description: `Enter ${condition.pinLength}-digit PIN with ${condition.technique} input`,
-    user_response: userResponse,
-    trial_start_time: startTime,
-    trial_end_time: endTime,
-    trial_duration_ms: durationMs,
-    accuracy: outcome === 'correct' ? 1 : 0,
-    session_id: session.id,
-    condition_code: conditionCode,
-    order_group: session.orderGroup,
-    is_practice: trial.practice ? 1 : 0,
-    pin_list_id: trial.pin_list_id,
-    target_pin: trial.pin,
-    outcome,
-    errors,
-    deletions,
-    activation_ms: activationMs,
-    invalid,
-    ease_rating: easeRating,
-    input_source: inputSource,
-    user_agent: navigator.userAgent,
-    trial_global: trialGlobal,
-    synthetic,
-  };
-}
-function logTrial(outcome, dur) {
-  const trial = S.trials[S.trialIdx];
-  const endTime = new Date(Date.parse(S.startISO) + Math.round(dur)).toISOString();
-  const row = buildTrialRow({
-    session: S.session,
-    conditionCode: S.conditionCode,
-    trial,
-    trialNo: S.trialIdx + 1,
-    blockNo: S.currentSetPractice ? 0 : S.blockNo,
-    outcome,
-    userResponse: S.pin.join(''),
-    startTime: S.startISO,
-    endTime,
-    durationMs: Math.round(dur),
-    errors: S.errors,
-    deletions: S.deletions,
-    activationMs: S.tActivate == null ? 0 : Math.round(S.tActivate),
-    invalid: S.invalidCurrent ? 1 : 0,
-    easeRating: '',
-    inputSource: S.cond === 'face' ? (S.faceSrc === 'sim' ? 'simulated' : 'camera') : 'pointer',
-    trialGlobal: S.session.rows.length + 1,
-    synthetic: 0,
-  });
-  S.session.rows.push(row);
-  S.currentSetRows.push(row);
-  S.currentRow = row;
-  if (S.invalidCurrent) scheduleRepeat();
+  resetTrialState();
+  S.flow = 'task';
+  displayTask();
   saveSession();
 }
 
 function showRating() {
-  $('rating-context').textContent = `BLOCK ${S.blockNo} · CONDITION ${S.conditionCode} · ${CONDITION[S.conditionCode].label.toUpperCase()}`;
+  S.flow = 'rating';
+  S.phase = 'waiting';
+  $('rating-context').textContent = `BLOCK ${S.block} · CONDITION ${S.conditionCode} · ${CONDITION[S.conditionCode].label.toUpperCase()}`;
+  show('screen-rating');
+  saveSession();
+}
+
+function renderRating() {
+  $('rating-context').textContent = `BLOCK ${S.block} · CONDITION ${S.conditionCode} · ${CONDITION[S.conditionCode].label.toUpperCase()}`;
   show('screen-rating');
 }
+
 function saveRating(value) {
-  const condition = CONDITION[S.conditionCode];
-  const rating = {
-    participant_id: S.session.pid,
-    technique: condition.technique,
-    pin_length: condition.pinLength,
-    block_no: S.blockNo,
+  if (!Number.isInteger(value) || value < 1 || value > 7 || S.flow !== 'rating') return;
+  S.session.ratings.push({
+    participant_id: S.session.participant_id,
+    condition: S.conditionCode,
+    block: S.block,
     rating: value,
-    timestamp: new Date().toISOString(),
-    session_id: S.session.id,
-    condition_code: S.conditionCode,
-    synthetic: 0,
-  };
-  S.session.ratings.push(rating);
-  if (S.currentSetRows.length) S.currentSetRows[S.currentSetRows.length - 1].ease_rating = value;
-  saveSession();
-  S.orderIndex++;
-  beginNextSet();
+    timestamp_iso: new Date().toISOString(),
+  });
+  S.conditionPosition++;
+  presentMainCondition();
 }
-document.querySelectorAll('[data-rating]').forEach(button => {
-  button.addEventListener('click', () => saveRating(Number(button.dataset.rating)));
-});
+
 function startBreak() {
-  show('screen-break');
   clearInterval(breakTimer);
-  let remaining = BREAK_MS;
-  const render = () => {
+  show('screen-break');
+  const tick = () => {
+    const remaining = Math.max(0, S.breakEndsAtMs - Date.now());
     const seconds = Math.ceil(remaining / 1000);
-    $('break-clock').textContent = `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
-  };
-  render();
-  breakTimer = setInterval(() => {
-    remaining -= 1000;
-    render();
+    el.breakClock.textContent =
+      `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
     if (remaining <= 0) {
       clearInterval(breakTimer);
-      beginNextSet();
+      breakTimer = null;
+      S.block = 2;
+      S.conditionPosition = 0;
+      S.flow = 'instructions';
+      saveSession();
+      presentMainCondition();
     }
-  }, 1000);
-}
-$('btn-skip-break').onclick = () => {
-  clearInterval(breakTimer);
-  beginNextSet();
-};
-
-// ------------------------------------------------------------ storage, CSV, and summary
-let storageError = '';
-function loadAll() {
-  try {
-    const raw = localStorage.getItem(STORE_KEY);
-    if (!raw) return [];
-    const sessions = JSON.parse(raw);
-    if (!Array.isArray(sessions)) throw new Error('Stored data is not a session list');
-    storageError = '';
-    return sessions;
-  } catch (error) {
-    storageError = `Saved data could not be read: ${error.message}`;
-    console.error(storageError);
-    return [];
-  }
-}
-function writeAll(sessions) {
-  try {
-    localStorage.setItem(STORE_KEY, JSON.stringify(sessions));
-    storageError = '';
-    refreshSaved();
-  } catch (error) {
-    storageError = `Data could not be saved to this browser: ${error.message}`;
-    console.error(storageError);
-    $('saved-info').textContent = storageError;
-  }
-}
-function saveSession() {
-  if (!S.session) return;
-  const sessions = loadAll();
-  const index = sessions.findIndex(session => session.id === S.session.id);
-  if (index >= 0) sessions[index] = S.session;
-  else sessions.push(S.session);
-  writeAll(sessions);
-}
-function toCSV(rows, columns) {
-  const escape = value => {
-    const text = value == null ? '' : String(value);
-    return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
   };
-  return [columns.join(',')].concat(rows.map(row => columns.map(column => escape(row[column])).join(','))).join('\r\n');
-}
-function download(name, text) {
-  const url = URL.createObjectURL(new Blob([text], { type: 'text/csv;charset=utf-8' }));
-  const anchor = document.createElement('a');
-  anchor.href = url;
-  anchor.download = name;
-  document.body.appendChild(anchor);
-  anchor.click();
-  anchor.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 2000);
-}
-function downloadTrials(session) {
-  download(`${session.pid}_facetap_trials.csv`, toCSV(session.rows, TRIAL_COLUMNS));
-}
-function downloadRatings(session) {
-  download(`${session.pid}_facetap_ratings.csv`, toCSV(session.ratings, RATING_COLUMNS));
-}
-function endSession() {
-  const rows = S.session.rows;
-  let html = '<thead><tr><th>Condition</th><th>Trials</th><th>Correct</th><th>Mean correct time</th></tr></thead><tbody>';
-  for (const code of S.session.order) {
-    const conditionRows = rows.filter(row => row.condition_code === code && row.is_practice === 0);
-    const correct = conditionRows.filter(row => row.outcome === 'correct');
-    const mean = correct.length
-      ? `${(correct.reduce((sum, row) => sum + row.trial_duration_ms, 0) / correct.length / 1000).toFixed(1)} s`
-      : '—';
-    html += `<tr><td>${code} · ${CONDITION[code].label}</td><td>${conditionRows.length}</td><td>${correct.length} / ${conditionRows.length}</td><td>${mean}</td></tr>`;
-  }
-  html += '</tbody>';
-  $('summary').innerHTML = html;
-  show('screen-end');
-  S.mode = 'idle';
-  el.statusLine.textContent = '';
-  saveSession();
-  downloadTrials(S.session);
-  setTimeout(() => downloadRatings(S.session), 350);
-}
-function exportAll() {
-  const sessions = loadAll();
-  const trials = sessions.flatMap(session => session.rows || []);
-  const ratings = sessions.flatMap(session => session.ratings || []);
-  if (!trials.length && !ratings.length) { alert('No saved data yet.'); return; }
-  download('facetap_all_trials.csv', toCSV(trials, TRIAL_COLUMNS));
-  setTimeout(() => download('facetap_all_ratings.csv', toCSV(ratings, RATING_COLUMNS)), 350);
-}
-function refreshSaved() {
-  const sessions = loadAll();
-  const trialCount = sessions.reduce((sum, session) => sum + (session.rows || []).length, 0);
-  const ratingCount = sessions.reduce((sum, session) => sum + (session.ratings || []).length, 0);
-  $('saved-info').textContent = storageError || (sessions.length
-    ? `${sessions.length} saved session(s) · ${trialCount} trial rows · ${ratingCount} ratings in this browser.`
-    : 'No saved data in this browser yet.');
+  tick();
+  if (S.flow === 'break') breakTimer = setInterval(tick, 500);
 }
 
-// ------------------------------------------------------------ startup checks and buttons
-async function checkFaceAssets() {
-  if (DEBUG_SIMULATION) {
-    $('face-startup').textContent = 'Debug mode (?debug=1): face trials use mouse simulation.';
+function renderCompletedTrial() {
+  const row = S.currentRowIndex == null ? null : S.session.rows[S.currentRowIndex - 1];
+  if (!row) {
+    S.phase = 'waiting';
+    displayTask();
     return;
   }
-  if (window.__faceApiLoadError || typeof faceapi === 'undefined') {
-    $('face-startup').textContent = 'face-api.js could not load. Real face trials require webcam tracking.';
-    return;
-  }
-  try {
-    for (const path of [
-      'models/tiny_face_detector_model-weights_manifest.json',
-      'models/tiny_face_detector_model.bin',
-      'models/face_landmark_68_model-weights_manifest.json',
-      'models/face_landmark_68_model.bin',
-    ]) {
-      const response = await fetch(path, { method: 'HEAD' });
-      if (!response.ok) throw new Error(`Missing ${path}`);
+  const outcome = S.currentOutcome;
+  setStatus(outcome === 'correct' ? 'ok' : 'error', outcome === 'correct' ? 'PIN accepted' : outcome === 'timeout' ? 'Timed out' : 'Incorrect PIN');
+  el.feedback.className = `feedback ${outcome === 'correct' ? 'ok' : 'bad'}`;
+  el.feedback.textContent = outcome === 'correct'
+    ? `Completed in ${(row.completion_time_ms / 1000).toFixed(1)} s`
+    : outcome === 'timeout'
+      ? 'Time limit reached. This trial is unsuccessful.'
+      : 'Incorrect PIN. This trial is complete; there is no retry.';
+  updateTaskActions();
+}
+
+function restoreTask() {
+  (async () => {
+    if (S.technique === 'face' && S.faceSrc === 'camera') {
+      const ready = await ensureCamera();
+      if (!ready) {
+        if (S.phase === 'input' || S.phase === 'countdown') {
+          S.phase = 'waiting';
+          S.trialStartedAtMs = 0;
+          S.countdownEndsAtMs = 0;
+          S.resumePending = true;
+        }
+        S.flow = 'instructions';
+        S.instructionKind = S.stage === 'face-practice' ? 'practice' : 'main';
+        renderInstructions();
+        el.instrError.textContent = `${S.cameraError} Your current trial and entered digits are preserved.`;
+        saveSession();
+        return;
+      }
     }
-    $('face-startup').textContent = '';
-  } catch (error) {
-    $('face-startup').textContent = `Face model weights are unavailable (${error.message}). Real face trials require webcam tracking.`;
+    show('screen-task');
+    setCondition(S.conditionCode);
+    displayTask();
+    if (S.technique === 'face') {
+      if (S.faceSrc === 'sim') startSimulation();
+      else startFaceLoop();
+    }
+    if (S.phase === 'countdown') runCountdown();
+    else if (S.phase === 'input') runTrialTimer();
+    else if (S.phase === 'done') renderCompletedTrial();
+  })();
+}
+
+function showFinishSummary() {
+  let rows = '<thead><tr><th>Condition</th><th>Main trials</th><th>Correct</th></tr></thead><tbody>';
+  for (const code of S.session.order) {
+    const conditionRows = S.session.rows.filter(row =>
+      row.condition === code && row.is_practice === 0 && row.invalid === 0);
+    const correct = conditionRows.filter(row => row.correct === 1).length;
+    rows += `<tr><td>${code} · ${CONDITION[code].label}</td><td>${conditionRows.length}</td><td>${correct} / ${conditionRows.length}</td></tr>`;
+  }
+  rows += '</tbody>';
+  el.summary.innerHTML = rows;
+  $('finish-prompt').textContent =
+    `Session complete: ${S.session.rows.length} trial rows and ${S.session.ratings.length} ratings. Please download both participant files.`;
+}
+
+function renderFinish() {
+  showFinishSummary();
+  el.csvFallback.classList.add('hidden');
+  show('screen-finish');
+}
+
+function completeSession() {
+  clearInterval(trialTimer);
+  clearInterval(countdownTimer);
+  clearInterval(breakTimer);
+  clearInterval(simTimer);
+  S.flow = 'finish';
+  S.session.status = 'complete';
+  S.session.completed_at = new Date().toISOString();
+  el.statusLine.textContent = '';
+  stopCamera();
+  saveSession();
+  renderFinish();
+}
+
+function handleKeypadPointer(event) {
+  const button = event.target.closest('button[data-key]');
+  if (!button || button.disabled) return;
+  if (event.pointerType === 'mouse' && event.button !== 0) return;
+  event.preventDefault();
+  touchPress(button.dataset.key);
+}
+
+function renderResumeState() {
+  const trial = currentTrial();
+  if (trial) {
+    el.target.textContent = trial.pin;
+    el.trialLabel.textContent = `${S.stage === 'face-practice' ? 'Face practice' : `Block ${S.block}`} · Trial ${trial.trialInSet}`;
+    renderDots();
   }
 }
-$('pid').addEventListener('change', updateSetupPreview);
-$('btn-start').onclick = startExperiment;
-el.startBtn.onclick = () => { startTrial(); el.startBtn.blur(); };
-el.nextBtn.onclick = () => nextTrial();
-el.invalidBtn.onclick = () => markInvalid();
-$('btn-download').onclick = () => { if (S.session) downloadTrials(S.session); };
-$('btn-download-ratings').onclick = () => { if (S.session) downloadRatings(S.session); };
-$('btn-home').onclick = () => { show('screen-setup'); refreshSaved(); };
-$('btn-export-all').onclick = exportAll;
-$('btn-clear').onclick = () => {
-  if (!confirm('Delete all saved sessions from this browser? This cannot be undone.')) return;
+
+function updateVisibilityState() {
+  if (document.visibilityState === 'visible' && S.flow === 'task' && S.phase === 'input') {
+    if (Date.now() - S.trialStartedAtMs >= TRIAL_TIMEOUT_MS) finishTrial('timeout');
+  }
+}
+
+function registerOfflineCache() {
+  const startup = $('face-startup');
+  if (!('serviceWorker' in navigator) ||
+      (window.location.protocol !== 'https:' && window.location.hostname !== 'localhost' &&
+       window.location.hostname !== '127.0.0.1')) {
+    startup.textContent += ' Offline caching is unavailable in this browser context.';
+    return;
+  }
+  navigator.serviceWorker.register('./service-worker.js')
+    .then(registration => {
+      const worker = registration.installing || registration.waiting || registration.active;
+      if (!worker || worker.state === 'activated') {
+        startup.textContent += ' Offline app and model caching is ready.';
+        return;
+      }
+      worker.addEventListener('statechange', () => {
+        if (worker.state === 'activated') {
+          startup.textContent += ' Offline app and model caching is ready.';
+        } else if (worker.state === 'redundant') {
+          startup.textContent += ' Offline caching could not be installed; keep this page online.';
+        }
+      });
+    })
+    .catch(error => {
+      console.error('Offline cache registration failed.', error);
+      startup.textContent += ` Offline caching failed: ${error.message}`;
+    });
+}
+
+function handleInvalidSubmit(event) {
+  event.preventDefault();
+  const reason = $('invalid-reason').value;
+  if (!INVALID_REASONS.includes(reason)) {
+    $('invalid-error').textContent = 'Select a reason before confirming.';
+    return;
+  }
+  applyInvalid(reason, $('intervention-notes').value);
+  closeInvalidDialog();
+}
+
+function clearSavedData() {
+  if (!window.confirm('Delete all saved FaceTap sessions from this browser? This cannot be undone.')) return;
   try {
     localStorage.removeItem(STORE_KEY);
+    localStorage.removeItem(LEGACY_STORE_KEY);
     storageError = '';
-    refreshSaved();
+    refreshSavedInfo();
   } catch (error) {
-    storageError = `Saved data could not be cleared: ${error.message}`;
-    console.error(storageError);
-    $('saved-info').textContent = storageError;
+    setStorageError(error);
   }
-};
-
-// ------------------------------------------------------------ synthetic pilot and self-test
-function simulateParticipant(pid) {
-  const number = participantNumber(pid);
-  const group = (number - 1) % ORDER_GROUPS.length;
-  const order = ORDER_GROUPS[group].slice();
-  const assignment = listAssignmentFor(number);
-  const session = {
-    id: `synthetic_${pid}`,
-    pid,
-    order,
-    orderGroup: group,
-    listAssignment: assignment,
-    rows: [],
-    ratings: [],
-  };
-  const usedPins = { touch: new Set(), face: new Set() };
-  const baseTime = Date.UTC(2026, 0, number);
-  let scriptIndex = 0;
-  const appendSet = (code, practice, blockNo) => {
-    const trials = makeConditionTrials(session, code, practice, blockNo, usedPins);
-    for (const [index, trial] of trials.entries()) {
-      const script = scriptIndex++ % 3;
-      const outcome = script === 2 ? 'timeout' : (script === 1 ? 'incorrect' : 'correct');
-      const response = outcome === 'correct'
-        ? trial.pin
-        : (outcome === 'incorrect' ? `${(+trial.pin[0] + 1) % 10}${trial.pin.slice(1)}` : '');
-      const start = new Date(baseTime + scriptIndex * 120000);
-      const duration = outcome === 'timeout' ? TRIAL_TIMEOUT : 1250 + index * 75;
-      const end = new Date(start.getTime() + duration);
-      const row = buildTrialRow({
-        session,
-        conditionCode: code,
-        trial,
-        trialNo: index + 1,
-        blockNo: practice ? 0 : blockNo,
-        outcome,
-        userResponse: response,
-        startTime: start.toISOString(),
-        endTime: end.toISOString(),
-        durationMs: duration,
-        errors: outcome === 'incorrect' ? 1 : 0,
-        deletions: 0,
-        activationMs: 0,
-        invalid: 0,
-        easeRating: '',
-        inputSource: CONDITION[code].technique === 'face' ? 'simulated' : 'pointer',
-        trialGlobal: session.rows.length + 1,
-        synthetic: 1,
-      });
-      session.rows.push(row);
-    }
-    if (!practice) {
-      const rating = 1 + ((number + blockNo + order.indexOf(code)) % 7);
-      session.ratings.push({
-        participant_id: pid,
-        technique: CONDITION[code].technique,
-        pin_length: CONDITION[code].pinLength,
-        block_no: blockNo,
-        rating,
-        timestamp: new Date(baseTime + (scriptIndex + 1) * 120000).toISOString(),
-        session_id: session.id,
-        condition_code: code,
-        synthetic: 1,
-      });
-      session.rows[session.rows.length - 1].ease_rating = rating;
-    }
-  };
-  for (const code of order) appendSet(code, true, 0);
-  for (let blockNo = 1; blockNo <= BLOCKS; blockNo++) {
-    for (const code of order) appendSet(code, false, blockNo);
-  }
-  return session;
 }
+
 function selfTest() {
-  const expected = [
+  const expectedOrders = [
     'A,B,D,C', 'B,C,A,D', 'C,D,B,A', 'D,A,C,B',
     'A,B,D,C', 'B,C,A,D', 'C,D,B,A', 'D,A,C,B',
   ];
-  const sessions = Array.from({ length: 8 }, (_, index) => simulateParticipant(`P${String(index + 1).padStart(2, '0')}`));
   const failures = [];
-  sessions.forEach((session, index) => {
-    const order = session.order.join(',');
-    const practice = session.rows.filter(row => row.is_practice === 1);
-    const main = session.rows.filter(row => row.is_practice === 0);
-    if (order !== expected[index]) failures.push(`P${index + 1}: order`);
-    if (practice.length !== 8 || main.length !== 24 || session.rows.length !== 32) failures.push(`P${index + 1}: trial counts`);
-    if (session.ratings.length !== 8) failures.push(`P${index + 1}: rating count`);
-    for (const technique of ['touch', 'face']) {
-      const pins = session.rows.filter(row => row.technique === technique).map(row => row.target_pin);
-      if (new Set(pins).size !== pins.length) failures.push(`P${index + 1}: duplicate ${technique} PIN`);
+  for (let number = 1; number <= 8; number++) {
+    const config = participantConfig(`P${String(number).padStart(2, '0')}`);
+    if (config.order.join(',') !== expectedOrders[number - 1]) failures.push(`P${number}: order`);
+    if (config.group !== ((number - 1) % 4) + 1) failures.push(`P${number}: group`);
+  }
+  for (const pid of ['PILOT1', 'PILOT2']) {
+    const config = participantConfig(pid);
+    if (config.group !== 1 || config.pilot !== 1 || config.order.join(',') !== expectedOrders[0]) {
+      failures.push(`${pid}: pilot setup`);
     }
-    for (const row of session.rows) {
-      if (TRIAL_COLUMNS.some(column => !Object.prototype.hasOwnProperty.call(row, column) || row[column] === undefined)) {
-        failures.push(`P${index + 1}: missing trial column`);
-        break;
-      }
-    }
-    if (session.rows.some(row => row.outcome === 'timeout' && row.accuracy !== 0)) failures.push(`P${index + 1}: timeout accuracy`);
-    if (!session.rows.some(row => row.outcome === 'correct') || !session.rows.some(row => row.outcome === 'incorrect')) {
-      failures.push(`P${index + 1}: scripted outcomes`);
-    }
-  });
+  }
+  const practiceC = buildPracticeTrials('C', 0, 'P01');
+  const practiceD = buildPracticeTrials('D', 0, 'P01');
+  if (practiceC.length !== 1 || practiceD.length !== 1) failures.push('base face practice count');
+  if (buildPracticeTrials('C', MAX_EXTRA_FACE_PRACTICE, 'P01').length !== 3) failures.push('extra practice limit');
+  if (participantConfig('P01').order.join(',') !== 'A,B,D,C') failures.push('P01 order');
+  if (participantConfig('P01').order.filter(code => CONDITION[code].technique === 'face').join(',') !== 'D,C') {
+    failures.push('P01 face practice order');
+  }
+  for (const [name, pins] of Object.entries(PIN_LISTS)) {
+    if (pins.some(pin => !isValidPin(pin))) failures.push(`${name}: invalid PIN`);
+  }
+  if (MAIN_TRIALS_PER_BLOCK * BLOCKS * 4 !== 24) failures.push('main trial total');
+  if (TRIAL_TIMEOUT_MS !== 90000) failures.push('timeout setting');
   const result = {
     passed: failures.length === 0,
-    participants: sessions.length,
-    practiceRows: sessions.reduce((sum, session) => sum + session.rows.filter(row => row.is_practice === 1).length, 0),
-    mainRows: sessions.reduce((sum, session) => sum + session.rows.filter(row => row.is_practice === 0).length, 0),
-    ratings: sessions.reduce((sum, session) => sum + session.ratings.length, 0),
+    participants: 8,
+    baseFacePracticeRows: 2,
+    mainRows: MAIN_TRIALS_PER_BLOCK * BLOCKS * 4,
+    ratings: BLOCKS * 4,
+    trialColumns: TRIAL_COLUMNS.slice(),
+    ratingColumns: RATING_COLUMNS.slice(),
     failures,
   };
   (result.passed ? console.info : console.error)(`FaceTap selfTest ${result.passed ? 'PASS' : 'FAIL'}`, result);
   return result;
 }
-window.__facetap = {
-  get state() {
-    return {
-      phase: S.phase, pin: S.pin.join(''), target: S.target, cond: S.cond, pinLength: S.pinLength,
-      errors: S.errors, deletions: S.deletions, faceSrc: S.faceSrc,
-      faceReady: S.faceReady, head: { ...S.head }, lastShake: S.lastShake, frames: S.frames || 0,
-    };
-  },
-  selfTest,
-};
 
-updateSetupPreview();
-refreshSaved();
-checkFaceAssets();
+function initialize() {
+  createKeypad();
+  el.pid.addEventListener('change', updateParticipantPreview);
+  el.setupContinue.addEventListener('click', beginAgreement);
+  el.agreement.addEventListener('change', () => {
+    el.agreementStart.disabled = !el.agreement.checked;
+    $('agreement-error').textContent = '';
+  });
+  $('btn-agreement-back').addEventListener('click', () => show('screen-setup'));
+  el.agreementStart.addEventListener('click', startNewSession);
+  el.beginSet.addEventListener('click', continueInstructions);
+  el.addPractice.addEventListener('click', addExtraPractice);
+  $('btn-walkthrough-next').addEventListener('click', continueWalkthrough);
+  el.pad.addEventListener('pointerdown', handleKeypadPointer);
+  el.pad.addEventListener('click', event => {
+    if (event.detail !== 0) return;
+    const button = event.target.closest('button[data-key]');
+    if (button && !button.disabled) touchPress(button.dataset.key);
+  });
+  if (DEBUG_SIMULATION) {
+    el.pad.addEventListener('pointermove', updateSimulationPointer);
+    el.pad.addEventListener('pointerleave', () => { S.head.cell = null; });
+  }
+  el.startTrial.addEventListener('click', startTrial);
+  el.nextTrial.addEventListener('click', nextTrial);
+  el.invalid.addEventListener('click', openInvalidDialog);
+  $('invalid-form').addEventListener('submit', handleInvalidSubmit);
+  $('btn-invalid-cancel').addEventListener('click', closeInvalidDialog);
+  $('invalid-dialog').addEventListener('click', event => {
+    if (event.target === $('invalid-dialog')) closeInvalidDialog();
+  });
+  document.querySelectorAll('[data-rating]').forEach(button => {
+    button.addEventListener('click', () => saveRating(Number(button.dataset.rating)));
+  });
+  $('btn-download-trials').addEventListener('click', () => downloadCurrentCSV('trials'));
+  $('btn-download-ratings').addEventListener('click', () => downloadCurrentCSV('ratings'));
+  $('btn-show-trials').addEventListener('click', () => {
+    showCsvFallback(`${S.session.participant_id}_trials.csv`, trialCSV());
+  });
+  $('btn-show-ratings').addEventListener('click', () => {
+    showCsvFallback(`${S.session.participant_id}_ratings.csv`, ratingCSV());
+  });
+  $('btn-home').addEventListener('click', () => {
+    S.session = null;
+    S.flow = 'setup';
+    el.statusLine.textContent = '';
+    show('screen-setup');
+    refreshSavedInfo();
+  });
+  $('btn-clear').addEventListener('click', clearSavedData);
+  document.addEventListener('visibilitychange', updateVisibilityState);
+  window.addEventListener('pagehide', () => {
+    if (S.session && S.session.status === 'active') saveSession();
+  });
+  document.addEventListener('keydown', event => {
+    if (S.flow !== 'task') return;
+    if (event.key === 'Enter') {
+      if (S.phase === 'waiting') {
+        event.preventDefault();
+        startTrial();
+      } else if (S.phase === 'done') {
+        event.preventDefault();
+        nextTrial();
+      }
+    }
+    if (event.code === 'KeyI') {
+      event.preventDefault();
+      openInvalidDialog();
+    }
+    if (DEBUG_SIMULATION && S.technique === 'face' && S.faceSrc === 'sim') {
+      if (event.code === 'KeyM') S.head.mouth = 0.7;
+      if (event.code === 'KeyX' && !event.repeat && Date.now() - S.lastShakeAt >= SHAKE_COOLDOWN_MS) {
+        S.lastShakeAt = Date.now();
+        deleteDigit();
+      }
+    }
+  });
+  document.addEventListener('keyup', event => {
+    if (event.code === 'KeyM') S.head.mouth = 0.1;
+  });
+
+  updateParticipantPreview();
+  refreshSavedInfo();
+  if (DEBUG_SIMULATION) {
+    $('face-startup').textContent = 'Debug mode enabled: face input is simulated; no camera is started.';
+  } else {
+    $('face-startup').textContent = 'Face trials require front-camera permission. Camera starts only when a face condition begins.';
+  }
+  registerOfflineCache();
+  window.__facetap = {
+    get state() {
+      return {
+        flow: S.flow,
+        stage: S.stage,
+        block: S.block,
+        condition: S.conditionCode,
+        conditionPosition: S.conditionPosition,
+        trialIndex: S.trialIndex,
+        phase: S.phase,
+        faceSrc: S.faceSrc,
+        participantId: S.session ? S.session.participant_id : '',
+        trialRows: S.session ? S.session.rows.length : 0,
+        ratingRows: S.session ? S.session.ratings.length : 0,
+      };
+    },
+    selfTest,
+    trialColumns: TRIAL_COLUMNS.slice(),
+    ratingColumns: RATING_COLUMNS.slice(),
+  };
+  refreshSavedSessions();
+}
+
+initialize();

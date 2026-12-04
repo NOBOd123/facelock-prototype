@@ -1,6 +1,6 @@
 # FaceTap Lock experiment
 
-## Run locally
+## Run locally and offline
 
 From this folder, start Python's static server:
 
@@ -8,18 +8,21 @@ From this folder, start Python's static server:
 python -m http.server 8000
 ```
 
-Open [http://localhost:8000](http://localhost:8000). Real sessions use webcam face input; grant camera permission when prompted. Face model weights are served from `models/`. If webcam tracking cannot start, face trials will not switch to simulation. To run face input in mouse simulation for debugging, open [http://localhost:8000/?debug=1](http://localhost:8000/?debug=1).
+Open [http://localhost:8000](http://localhost:8000). For real sessions, use HTTPS (for example the GitHub Pages site), allow access to the iPad's front camera, and keep the page open online until the offline cache finishes installing. The service worker caches the app and its local face-api.js/model files on the device. No images or video are saved or uploaded.
 
-## Experiment controls
+Mouse simulation is available only at a URL containing `?debug=1`, such as [http://localhost:8000/?debug=1](http://localhost:8000/?debug=1). Debug trials are marked `input_source=simulated`; real trials use the camera.
 
-- **Enter**: start the visible 3-2-1 countdown when the trial is ready; continue after a trial result.
-- **I**: flag a running or completed trial as invalid. A replacement is appended to the end of that condition set.
-- In `?debug=1` mode, **M** simulates an open mouth to confirm the highlighted digit and **X** simulates a head shake to delete the last digit.
-- Touch or click digits to enter them; **⌫** deletes the last digit.
+## Experiment flow
 
-The experiment uses 2 practice trials per condition, then two blocks of 3 trials per condition with an ease rating after each set. The setup page shows the counterbalanced order and PIN-list assignment before the experiment starts. The order group is derived automatically from the selected participant ID.
+Choose P01–P08 or PILOT1/PILOT2. The participant ID determines order group and PIN-list rotation. After agreement and instructions, each participant completes one practice trial for each face condition in their assigned order, then two blocks of three trials per condition. A 1–7 ease rating follows each condition set, and a two-minute break separates the blocks. Touch has no practice trials; its first condition includes an unrecorded keypad walkthrough.
+
+- **Enter** starts the countdown or advances after a trial.
+- **I** opens the researcher invalidation dialog for eligible trials.
+- In `?debug=1` mode, **M** simulates mouth confirmation and **X** simulates delete.
+- Touch the keypad to enter digits; **⌫** deletes before submission.
+
+Trials time out after 90 seconds. Refreshing during an active session prompts the researcher to resume from the saved position. Saved data is stored in this browser's `localStorage` under `facetap_final_sessions_v1`.
 
 ## Data files
 
-At session end the browser downloads a trial CSV and a separate ratings CSV. “Download all saved data” exports both CSVs for all sessions stored in this browser. Downloads are saved to the browser's configured download folder; rename or move them into `Data/` for analysis. Session data is also stored in browser `localStorage` under `facetap_sessions_v2`. Clearing saved data requires confirmation.
-
+At session end, download the participant's trials and ratings CSVs. On iPad Safari, the CSV text is also shown for copying if a download is blocked. The trial CSV retains the required schema, including `order_group`, `input_source`, `pilot`, and `synthetic`; the ratings CSV has one row per condition per block. Move checked downloads into `Data/` for analysis. Clearing saved data requires confirmation.
