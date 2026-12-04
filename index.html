@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#172523">
+  <title>FaceTap Lock — SM2291 Experiment</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="top">
+    <a class="brand" href="#" aria-label="FaceTap Lock home"><span class="brand-mark">FT</span> FaceTap Lock</a>
+    <div class="top-meta"><span>SM2291 · Assignment 2</span><span id="status-line" class="muted small"></span></div>
+  </header>
+
+  <main>
+    <section id="screen-setup" class="screen active">
+      <div class="setup-grid">
+        <div class="setup-intro">
+          <p class="eyebrow">CONTROLLED EXPERIMENT · 2 × 2 WITHIN-SUBJECTS</p>
+          <h1>Unlock the<br><em>way you move.</em></h1>
+          <p>Two conditions: Touch keypad (baseline) and Face positioning.</p>
+          <div class="experiment-facts">
+            <div><strong>32</strong><span>planned trials</span></div>
+            <div><strong>4</strong><span>conditions</span></div>
+            <div><strong>2</strong><span>blocks</span></div>
+          </div>
+        </div>
+
+        <div class="card setup-card">
+          <p class="eyebrow">SESSION SETUP</p>
+          <h2>Participant details</h2>
+          <label for="pid">Participant ID</label>
+          <input id="pid" placeholder="e.g. P01" autocomplete="off" aria-describedby="setup-error">
+          <div class="row2">
+            <div>
+              <label for="order-override">Order group</label>
+              <select id="order-override">
+                <option value="auto">Auto from participant ID</option>
+                <option value="0">Group 0</option>
+                <option value="1">Group 1</option>
+                <option value="2">Group 2</option>
+                <option value="3">Group 3</option>
+              </select>
+            </div>
+            <div>
+              <label for="facesrc">Face input source</label>
+              <select id="facesrc">
+                <option value="camera">Camera (with simulation fallback)</option>
+                <option value="sim">Mouse simulation</option>
+              </select>
+            </div>
+          </div>
+          <div class="plan-box">
+            <div>
+              <span class="small muted">RESOLVED ORDER</span>
+              <strong id="planned-order">Enter an ID to calculate the order.</strong>
+            </div>
+            <div>
+              <span class="small muted">PIN LIST ASSIGNMENT</span>
+              <strong id="pin-assignment">Enter an ID to assign lists.</strong>
+            </div>
+          </div>
+          <p id="setup-error" class="error-message" role="alert"></p>
+          <div class="btns">
+            <button id="btn-start" class="primary">Start experiment</button>
+            <button id="btn-demo" class="secondary">Demo mode</button>
+          </div>
+          <div class="utility-actions">
+            <button id="btn-export-all" class="text-button">Download all saved data</button>
+            <button id="btn-clear" class="text-button danger">Clear saved data</button>
+            <button id="btn-synthetic" class="text-button">Download synthetic pilot CSV</button>
+          </div>
+          <p id="saved-info" class="muted small" aria-live="polite"></p>
+          <p id="face-startup" class="warning-message" role="status"></p>
+        </div>
+      </div>
+    </section>
+
+    <section id="screen-instr" class="screen">
+      <div class="card narrow">
+        <p id="instr-step" class="eyebrow"></p>
+        <h1 id="instr-title"></h1>
+        <div id="instr-body" class="instructions-body"></div>
+        <button id="btn-begin" class="primary">Begin set</button>
+      </div>
+    </section>
+
+    <section id="screen-task" class="screen">
+      <div class="taskbar">
+        <div>
+          <div class="eyebrow">TARGET PIN</div>
+          <div id="target" class="target">----</div>
+        </div>
+        <div class="center">
+          <div id="cond-label" class="cond"></div>
+          <div id="trial-label" class="muted small"></div>
+        </div>
+        <div class="right">
+          <div class="eyebrow">ELAPSED</div>
+          <div id="clock" class="clock">0.0 s</div>
+        </div>
+      </div>
+
+      <div class="stage">
+        <div class="lock">
+          <div class="lock-screen">
+            <div id="lock-status" class="lock-status ready">Ready</div>
+            <div id="pin-dots" class="pin-dots" aria-label="PIN entry progress"></div>
+          </div>
+          <div id="pad" class="pad" aria-label="PIN keypad"></div>
+          <div id="dwell" class="dwell" aria-hidden="true">
+            <svg viewBox="0 0 36 36"><circle class="bg" cx="18" cy="18" r="15"></circle><circle id="dwell-arc" class="arc" cx="18" cy="18" r="15"></circle></svg>
+          </div>
+          <div id="countdown" class="countdown hidden" aria-live="assertive"></div>
+        </div>
+
+        <div class="side">
+          <div id="panel-face" class="panel hidden">
+            <div class="cam-wrap">
+              <video id="video" autoplay muted playsinline></video>
+              <canvas id="overlay" width="320" height="240"></canvas>
+              <div id="cam-msg" class="cam-msg">Checking face tracking assets…</div>
+            </div>
+            <div class="meters">
+              <div>Mouth ratio<div class="meter"><div id="m-mouth"></div><i id="m-mouth-th"></i></div></div>
+              <div>Head shake<div class="meter"><div id="m-shake"></div></div></div>
+            </div>
+            <p class="hint" id="face-hint">Move your head to a digit, open your mouth to confirm it, close it before the next digit. Shake your head or select ⌫ to delete.</p>
+          </div>
+
+          <div id="panel-touch" class="panel hidden">
+            <p class="hint">Touch or click the digits to enter the PIN. Use <b>⌫</b> to delete the last digit.</p>
+          </div>
+        </div>
+      </div>
+
+      <div class="actions">
+        <button id="btn-trial-start" class="primary big">Ready <span class="key">Enter</span></button>
+        <button id="btn-next" class="primary big hidden">Continue <span class="key">Enter</span></button>
+        <button id="btn-invalid" class="secondary">Flag invalid <span class="key">I</span></button>
+        <span id="feedback" class="feedback" aria-live="polite"></span>
+        <span id="demo-tools" class="hidden">Demo:
+          <button data-cond="touch" class="cond-btn">Touch</button>
+          <button data-cond="face" class="cond-btn">Face</button>
+          <button id="btn-demo-exit" class="text-button">Exit demo</button>
+        </span>
+      </div>
+    </section>
+
+    <section id="screen-rating" class="screen">
+      <div class="card narrow rating-card">
+        <p id="rating-context" class="eyebrow"></p>
+        <h1>How easy was it to enter the PINs in this condition?</h1>
+        <p class="muted">Choose one response from 1 (Very difficult) to 7 (Very easy).</p>
+        <div class="rating-scale" role="group" aria-label="Ease-of-use rating">
+          <button data-rating="1">1</button><button data-rating="2">2</button><button data-rating="3">3</button>
+          <button data-rating="4">4</button><button data-rating="5">5</button><button data-rating="6">6</button><button data-rating="7">7</button>
+        </div>
+        <div class="scale-labels"><span>Very difficult</span><span>Very easy</span></div>
+      </div>
+    </section>
+
+    <section id="screen-break" class="screen">
+      <div class="card narrow break-card">
+        <p class="eyebrow">BLOCK 1 COMPLETE</p>
+        <h1>Take a short break.</h1>
+        <p class="muted">The next block begins when the timer reaches zero, or when the experimenter skips the break.</p>
+        <div id="break-clock" class="break-clock">02:00</div>
+        <button id="btn-skip-break" class="secondary">Skip break (experimenter)</button>
+      </div>
+    </section>
+
+    <section id="screen-end" class="screen">
+      <div class="card end-card">
+        <p class="eyebrow">SESSION COMPLETE</p>
+        <h1>Thank you.</h1>
+        <p class="muted">The participant’s trial and rating data have been saved in this browser.</p>
+        <div class="table-wrap"><table id="summary" class="summary"></table></div>
+        <div class="btns">
+          <button id="btn-download" class="primary">Download trials CSV</button>
+          <button id="btn-download-ratings" class="secondary">Download ratings CSV</button>
+          <button id="btn-home" class="text-button">Back to setup</button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script src="lib/face-api.js" onerror="window.__faceApiLoadError = true"></script>
+  <script src="app.js"></script>
+</body>
+</html>
