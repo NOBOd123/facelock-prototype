@@ -82,6 +82,7 @@ const el = {
   feedback: $('feedback'),
   video: $('video'),
   videoWrap: $('camera-preview'),
+  trackerCanvas: $('camera-tracker'),
   cameraGrid: $('camera-grid'),
   statusLine: $('status-line'),
   breakClock: $('break-clock'),
@@ -692,6 +693,7 @@ function setCondition(code) {
     setCameraStatus('Camera idle', '');
     setHover(null);
     setCameraGridCell(null);
+    clearCameraTrackers();
   } else if (S.faceSrc === 'sim') {
     setCameraStatus('Debug simulation', 'searching');
   }
@@ -700,6 +702,52 @@ function setCondition(code) {
 function updateCameraPreviewAspect() {
   if (!el.video.videoWidth || !el.video.videoHeight) return;
   el.videoWrap.style.aspectRatio = `${el.video.videoWidth} / ${el.video.videoHeight}`;
+}
+
+function clearCameraTrackers() {
+  const canvas = el.trackerCanvas;
+  if (!canvas) return;
+  const context = canvas.getContext('2d');
+  if (context) context.clearRect(0, 0, canvas.width, canvas.height);
+}
+
+function drawCameraTrackers(positions) {
+  const canvas = el.trackerCanvas;
+  const rect = el.videoWrap.getBoundingClientRect();
+  const deviceScale = window.devicePixelRatio || 1;
+  const width = Math.round(rect.width * deviceScale);
+  const height = Math.round(rect.height * deviceScale);
+  if (!width || !height) {
+    clearCameraTrackers();
+    return;
+  }
+  if (canvas.width !== width || canvas.height !== height) {
+    canvas.width = width;
+    canvas.height = height;
+  }
+
+  const context = canvas.getContext('2d');
+  if (!context) return;
+  context.setTransform(deviceScale, 0, 0, deviceScale, 0, 0);
+  context.clearRect(0, 0, rect.width, rect.height);
+  if (!positions || !el.video.videoWidth || !el.video.videoHeight) return;
+
+  const scale = Math.max(rect.width / el.video.videoWidth, rect.height / el.video.videoHeight);
+  const offsetX = (rect.width - el.video.videoWidth * scale) / 2;
+  const offsetY = (rect.height - el.video.videoHeight * scale) / 2;
+  const drawDot = (position, color, radius) => {
+    context.beginPath();
+    context.arc(position.x * scale + offsetX, position.y * scale + offsetY, radius, 0, Math.PI * 2);
+    context.fillStyle = color;
+    context.fill();
+    context.lineWidth = 2;
+    context.strokeStyle = 'rgba(12, 21, 19, .9)';
+    context.stroke();
+  };
+
+  drawDot(positions[30], '#fbbf24', 5);
+  const mouthColor = S.head.mouth > MOUTH_OPEN ? '#f87171' : '#93c5fd';
+  [60, 62, 64, 66].forEach(index => drawDot(positions[index], mouthColor, 3.5));
 }
 
 function setCameraGridCell(index) {
@@ -1173,6 +1221,7 @@ async function ensureCamera() {
       for (const track of stream.getTracks()) {
         track.addEventListener('ended', () => {
           S.faceReady = false;
+          clearCameraTrackers();
           setCameraStatus('Camera disconnected', 'error');
           if (S.flow === 'task') el.taskError.textContent = 'Webcam disconnected. Mark this trial invalid only if the interruption affected the measurement.';
         });
@@ -1183,6 +1232,7 @@ async function ensureCamera() {
       if (stream) stream.getTracks().forEach(track => track.stop());
       cameraStream = null;
       S.faceReady = false;
+      clearCameraTrackers();
       S.cameraError = `Webcam unavailable: ${error.message}. Allow front-camera access and retry.`;
       setCameraStatus('Camera unavailable', 'error');
       console.error(S.cameraError, error);
@@ -1212,11 +1262,13 @@ function startFaceLoop() {
           const jawLeft = positions[0].x;
           const jawRight = positions[16].x;
           S.head.mouth = mouthHeight / Math.max(mouthWidth, 1);
+          drawCameraTrackers(positions);
           S.head.nx = 1 - nose.x / el.video.videoWidth;
           S.head.ny = nose.y / el.video.videoHeight;
           S.head.yaw = (nose.x - (jawLeft + jawRight) / 2) / Math.max(Math.abs(jawRight - jawLeft), 1);
           setCameraStatus('Face detected', 'ready');
         } else {
+          drawCameraTrackers(null);
           S.head.nx = null;
           S.head.ny = null;
           S.head.yaw = null;
@@ -1226,6 +1278,7 @@ function startFaceLoop() {
         faceStep(performance.now());
       } catch (error) {
         console.error('Face tracking failed.', error);
+        drawCameraTrackers(null);
         S.head.nx = null;
         S.head.ny = null;
         S.head.yaw = null;
@@ -1246,6 +1299,7 @@ function stopCamera() {
   S.faceReady = false;
   if (el.video) el.video.srcObject = null;
   setCameraGridCell(null);
+  clearCameraTrackers();
 }
 
 function currentTrial() {

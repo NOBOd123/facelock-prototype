@@ -1,6 +1,6 @@
 'use strict';
 
-const CACHE_NAME = 'facetap-final-v5';
+const CACHE_NAME = 'facetap-final-v6';
 const ASSETS = [
   './',
   './index.html',

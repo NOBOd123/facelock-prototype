@@ -8,7 +8,7 @@ From this folder, start Python's static server:
 python -m http.server 8000
 ```
 
-Open [http://localhost:8000](http://localhost:8000). For real sessions, use HTTPS (for example the GitHub Pages site), allow access to the iPad's front camera, and keep the page open online until the offline cache finishes installing. The service worker caches the app and its local face-api.js/model files on the device. Both Google Forms questionnaires require an internet connection and submit responses to Google Forms. Face conditions show a 3×4 selection grid over the live preview, with the selected cell highlighted. Webcam video is processed locally and never saved or uploaded.
+Open [http://localhost:8000](http://localhost:8000). For real sessions, use HTTPS (for example the GitHub Pages site), allow access to the iPad's front camera, and keep the page open online until the offline cache finishes installing. The service worker caches the app and its local face-api.js/model files on the device. Both Google Forms questionnaires require an internet connection and submit responses to Google Forms. Face conditions show a 3×4 selection grid over the live preview, with the selected cell highlighted, plus tracking dots on the detected nose and mouth landmarks. Webcam video is processed locally and never saved or uploaded.
 
 Mouse simulation is available only at a URL containing `?debug=1`, such as [http://localhost:8000/?debug=1](http://localhost:8000/?debug=1). Debug trials are marked `input_source=simulated`; real trials use the camera.
 

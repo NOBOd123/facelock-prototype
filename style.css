@@ -141,8 +141,9 @@ textarea { min-height: 70px; resize: vertical; -webkit-user-select: text; user-s
 .panel { padding: 22px; background: var(--card); border: 1px solid var(--line); }
 .panel h2 { font-size: 22px; }
 .camera-preview-wrap { position: relative; width: min(100%, 320px); max-height: min(240px, 32vh); aspect-ratio: 4 / 3; margin: 12px auto 0; overflow: hidden; background: #0c1513; border: 1px solid var(--line); }
-.camera-preview { position: absolute; inset: 0; display: block; width: 100%; height: 100%; object-fit: cover; transform: scaleX(-1); }
-.camera-grid { position: absolute; display: grid; grid-template-columns: repeat(3, 1fr); grid-template-rows: repeat(4, 1fr); border: 1px solid rgba(255, 255, 255, .72); pointer-events: none; }
+.camera-preview { position: absolute; inset: 0; z-index: 0; display: block; width: 100%; height: 100%; object-fit: cover; transform: scaleX(-1); }
+.camera-tracker { position: absolute; inset: 0; z-index: 2; display: block; width: 100%; height: 100%; transform: scaleX(-1); pointer-events: none; }
+.camera-grid { position: absolute; z-index: 1; display: grid; grid-template-columns: repeat(3, 1fr); grid-template-rows: repeat(4, 1fr); border: 1px solid rgba(255, 255, 255, .72); pointer-events: none; }
 .camera-grid span { border-right: 1px solid rgba(255, 255, 255, .65); border-bottom: 1px solid rgba(255, 255, 255, .65); }
 .camera-grid span:nth-child(3n) { border-right: 0; }
 .camera-grid span:nth-last-child(-n + 3) { border-bottom: 0; }
