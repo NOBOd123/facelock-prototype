@@ -25,3 +25,4 @@ The experiment uses 2 practice trials per condition, then two blocks of 3 trials
 At session end the browser downloads a trial CSV and a separate ratings CSV. “Download all saved data” exports both CSVs for all sessions stored in this browser. Downloads are saved to the browser's configured download folder; rename or move them into `Data/` for analysis. Session data is also stored in browser `localStorage` under `facetap_sessions_v2`. Clearing saved data requires confirmation.
 
 “Download synthetic pilot CSV” creates clearly marked example rows (`synthetic=1`) for testing an analysis pipeline; exclude those rows from collected data.
+Hi
