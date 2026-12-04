@@ -283,7 +283,13 @@ function updateParticipantPreview() {
     return;
   }
   preview.classList.remove('hidden');
-  $('planned-order').textContent = `Group ${config.group}: ${config.order.join(' → ')}${config.pilot ? ' · PILOT' : ''}`;
+  const plannedOrder = config.order.map(code => {
+    const condition = CONDITION[code];
+    const technique = condition.technique === 'touch' ? 'Touch' : 'Face';
+    return `${code} (${technique} ${condition.pinLength})`;
+  }).join(' → ');
+  $('planned-order').textContent =
+    `Group ${config.group} · Main order after Face practice: ${plannedOrder}${config.pilot ? ' · PILOT' : ''}`;
   $('pin-assignment').textContent =
     `PIN lists · Touch: ${config.listAssignment.touch}; Face: ${config.listAssignment.face}`;
 }
