@@ -138,8 +138,6 @@ button.danger { color: var(--error); }
 .feedback.ok { color: var(--accent-dark); }
 .feedback.bad { color: var(--error); }
 .flagged { background: #f6d8d1 !important; border-color: var(--error) !important; color: var(--error) !important; }
-.cond-btn { min-height: 34px; padding: 5px 9px; }
-
 .instructions-body { margin: 20px 0; color: var(--ink-soft); }
 .instructions-body p { margin: 10px 0; }
 .rating-card, .break-card { text-align: center; }

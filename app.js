@@ -46,6 +46,7 @@ const RATING_COLUMNS = [
   'session_id', 'condition_code', 'synthetic',
 ];
 const KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '', '0', '⌫'];
+const DEBUG_SIMULATION = new URLSearchParams(window.location.search).get('debug') === '1';
 
 const $ = id => document.getElementById(id);
 const el = {
@@ -59,7 +60,7 @@ const el = {
 
 // ------------------------------------------------------------ state
 const S = {
-  mode: 'idle',          // idle | experiment | demo
+  mode: 'idle',          // idle | experiment
   cond: 'touch',
   phase: 'waiting',      // waiting -> countdown -> armed -> input -> done
   pinLength: 4, conditionCode: '', stage: 'practice', blockNo: 0, orderIndex: 0,
@@ -67,7 +68,7 @@ const S = {
   t0: 0, tActivate: null, startISO: '', invalidCurrent: false, currentRow: null,
   session: null, trialIdx: 0, trials: [], pendingRepeats: [], currentSetRows: [],
   repeatCursor: {},
-  faceSrc: 'camera', faceReady: false, faceLoopOn: false,
+  faceSrc: DEBUG_SIMULATION ? 'sim' : 'camera', faceReady: false, faceLoopOn: false,
   head: { cell: null, nx: null, ny: null, yaw: null, mouth: 0, faceW: 0.3 },
   mouthSince: null, mouthLatched: false, lockCell: null, dwellCell: null, dwellStart: 0, shakeHist: [], lastShake: -Infinity,
 };
@@ -256,9 +257,8 @@ async function initCamera() {
     S.faceReady = true; el.camMsg.style.display = 'none';
     return true;
   } catch (e) {
-    console.warn('Face tracking unavailable; using mouse simulation.', e);
-    el.camMsg.textContent = 'Face tracking could not start (' + (e.message || e.name) + '). Mouse simulation is active: point at a digit, hold M to confirm, and press X to delete.';
-    S.faceSrc = 'sim';
+    console.warn('Face tracking unavailable.', e);
+    el.camMsg.textContent = 'Webcam face tracking could not start (' + (e.message || e.name) + '). Real sessions require a working webcam.';
     return false;
   }
 }
@@ -303,6 +303,7 @@ function drawBox(ctx) {   // the 3x4 control region, drawn mirrored so it matche
 // mouse simulation of the face channel (no camera / testing)
 let simTimer = null;
 function startSim() {
+  if (!DEBUG_SIMULATION) return;
   el.camMsg.style.display = 'flex';
   if (!/simulation/.test(el.camMsg.textContent)) el.camMsg.textContent = 'Mouse simulation: point at a digit on the keypad, hold M = open mouth to confirm, press X = head shake.';
   clearInterval(simTimer);
@@ -342,10 +343,10 @@ function participantNumber(pid) {
   const number = Number(match[0]);
   return Number.isInteger(number) && number > 0 ? number : null;
 }
-function orderGroupFor(pid, override) {
+function orderGroupFor(pid) {
   const number = participantNumber(pid);
   if (number == null) return null;
-  return override === 'auto' ? (number - 1) % ORDER_GROUPS.length : Number(override);
+  return (number - 1) % ORDER_GROUPS.length;
 }
 function listAssignmentFor(number) {
   return number % 2 === 0 ? { touch: 'list1', face: 'list2' } : { touch: 'list2', face: 'list1' };
@@ -353,19 +354,21 @@ function listAssignmentFor(number) {
 function updateSetupPreview() {
   const pid = $('pid').value.trim();
   const number = participantNumber(pid);
-  const group = orderGroupFor(pid, $('order-override').value);
+  const group = orderGroupFor(pid);
   const error = $('setup-error');
+  const plannedOrder = $('planned-order');
+  const pinAssignment = $('pin-assignment');
   if (number == null || group == null || !ORDER_GROUPS[group]) {
-    $('planned-order').textContent = 'A positive participant number is required.';
-    $('pin-assignment').textContent = 'Enter a valid ID to assign lists.';
+    if (plannedOrder) plannedOrder.textContent = 'A positive participant number is required.';
+    if (pinAssignment) pinAssignment.textContent = 'Enter a valid ID to assign lists.';
     error.textContent = pid ? 'Participant ID must contain a positive number (for example P01).' : '';
     $('btn-start').disabled = true;
     return null;
   }
   const order = ORDER_GROUPS[group].slice();
   const assignment = listAssignmentFor(number);
-  $('planned-order').textContent = `Group ${group}: ${order.map(code => `${code} ${CONDITION[code].label}`).join(' → ')}`;
-  $('pin-assignment').textContent = `Touch: ${assignment.touch}; Face: ${assignment.face} (for both PIN lengths)`;
+  if (plannedOrder) plannedOrder.textContent = `Group ${group}: ${order.map(code => `${code} ${CONDITION[code].label}`).join(' → ')}`;
+  if (pinAssignment) pinAssignment.textContent = `Touch: ${assignment.touch}; Face: ${assignment.face} (for both PIN lengths)`;
   error.textContent = '';
   $('btn-start').disabled = false;
   return { number, group, order, assignment };
@@ -463,11 +466,10 @@ function setCondition(cond) {
     : COND_NAME[cond];
   ['face', 'touch'].forEach(c => $('panel-' + c).classList.toggle('hidden', c !== cond));
   el.pad.classList.toggle('touch', cond === 'touch');
-  document.querySelectorAll('.cond-btn').forEach(b => b.classList.toggle('primary', b.dataset.cond === cond));
   setHover(null); hideDwell();
   if (cond === 'face') {
-    if (S.faceSrc === 'camera') initCamera().then(ok => { if (ok) faceLoop(); else startSim(); });
-    else startSim();
+    if (S.faceSrc === 'camera') initCamera().then(ok => { if (ok) faceLoop(); });
+    else if (DEBUG_SIMULATION) startSim();
   }
 }
 function prepareTrial() {
@@ -486,7 +488,7 @@ function prepareTrial() {
     const t = S.trials[S.trialIdx];
     const total = S.trials.length;
     el.trial.textContent = `${t.practice ? 'Practice' : `Trial ${S.trialIdx + 1}`} · ${S.trialIdx + 1} / ${total}`;
-  } else el.trial.textContent = 'Demo mode';
+  }
 }
 function startTrial() {
   if (S.phase !== 'waiting') return;
@@ -539,14 +541,8 @@ function finishTrial(outcome) {
   if (S.mode === 'experiment') logTrial(outcome, dur);
   el.nextBtn.classList.remove('hidden');
   el.invalidBtn.disabled = S.mode !== 'experiment' || S.invalidCurrent;
-  if (S.mode === 'demo') el.invalidBtn.classList.add('hidden');
 }
 function nextTrial() {
-  if (S.mode === 'demo') {
-    S.target = randPin(Math.random, S.pinLength);
-    prepareTrial();
-    return;
-  }
   if (S.mode !== 'experiment' || S.phase !== 'done') return;
   S.trialIdx++;
   if (S.trialIdx >= S.trials.length && S.pendingRepeats.length) {
@@ -566,7 +562,8 @@ function nextTrial() {
 // ------------------------------------------------------------ experiment instructions and sets
 const INSTR = {
   touch: '<p>Touch or click each digit on the keypad. <b>⌫</b> deletes the last digit. The keypad submits automatically after all digits are entered.</p>',
-  face: '<p><b>1. Select:</b> move your head so the highlight sits on a digit.</p><p><b>2. Confirm:</b> open your mouth for about 0.3 seconds to enter the highlighted digit, then close it before the next digit. Open and close twice for a repeated digit.</p><p><b>3. Delete:</b> shake your head, or select <b>⌫</b> and open your mouth.</p><p class="muted">If the camera is unavailable, mouse simulation is active: point at a digit, hold <span class="key">M</span> to confirm, and press <span class="key">X</span> to delete.</p>',
+  face: '<p><b>1. Select:</b> move your head so the highlight sits on a digit.</p><p><b>2. Confirm:</b> open your mouth for about 0.3 seconds to enter the highlighted digit, then close it before the next digit. Open and close twice for a repeated digit.</p><p><b>3. Delete:</b> shake your head, or select <b>⌫</b> and open your mouth.</p>' +
+    (DEBUG_SIMULATION ? '<p class="muted">Debug simulation: point at a digit, hold <span class="key">M</span> to confirm, and press <span class="key">X</span> to delete.</p>' : ''),
 };
 function beginNextSet() {
   if (S.stage === 'practice' && S.orderIndex >= S.session.order.length) {
@@ -609,7 +606,6 @@ function beginNextSet() {
   show('screen-instr');
 }
 $('btn-begin').onclick = () => {
-  $('demo-tools').classList.add('hidden');
   show('screen-task');
   setCondition(S.cond);
   prepareTrial();
@@ -619,14 +615,13 @@ function startExperiment() {
   const pid = $('pid').value.trim();
   const setup = updateSetupPreview();
   if (!setup) return;
-  S.faceSrc = $('facesrc').value;
+  S.faceSrc = DEBUG_SIMULATION ? 'sim' : 'camera';
   S.session = makeSession(pid, setup.number, setup.group, setup.order, setup.assignment);
   S.mode = 'experiment';
   S.stage = 'practice';
   S.blockNo = 0;
   S.orderIndex = 0;
   S.usedPins = { touch: new Set(), face: new Set() };
-  $('demo-tools').classList.add('hidden');
   saveSession();
   beginNextSet();
 }
@@ -683,7 +678,7 @@ function logTrial(outcome, dur) {
     activationMs: S.tActivate == null ? 0 : Math.round(S.tActivate),
     invalid: S.invalidCurrent ? 1 : 0,
     easeRating: '',
-    inputSource: S.cond === 'face' ? S.faceSrc : 'pointer',
+    inputSource: S.cond === 'face' ? (S.faceSrc === 'sim' ? 'simulated' : 'camera') : 'pointer',
     trialGlobal: S.session.rows.length + 1,
     synthetic: 0,
   });
@@ -838,25 +833,14 @@ function refreshSaved() {
     : 'No saved data in this browser yet.');
 }
 
-// ------------------------------------------------------------ demo mode
-function startDemo() {
-  S.mode = 'demo'; S.faceSrc = $('facesrc').value; S.pinLength = 4; S.conditionCode = '';
-  $('demo-tools').classList.remove('hidden');
-  show('screen-task'); setCondition('touch'); S.target = randPin(Math.random, S.pinLength); prepareTrial();
-  el.statusLine.textContent = 'Demo mode — nothing is logged';
-}
-document.querySelectorAll('.cond-btn').forEach(button => button.onclick = () => {
-  setCondition(button.dataset.cond);
-  S.pinLength = 4;
-  S.target = randPin(Math.random, S.pinLength);
-  prepareTrial();
-  button.blur();
-});
-
 // ------------------------------------------------------------ startup checks and buttons
 async function checkFaceAssets() {
+  if (DEBUG_SIMULATION) {
+    $('face-startup').textContent = 'Debug mode (?debug=1): face trials use mouse simulation.';
+    return;
+  }
   if (window.__faceApiLoadError || typeof faceapi === 'undefined') {
-    $('face-startup').textContent = 'face-api.js could not load. Face trials will use mouse simulation.';
+    $('face-startup').textContent = 'face-api.js could not load. Real face trials require webcam tracking.';
     return;
   }
   try {
@@ -871,24 +855,17 @@ async function checkFaceAssets() {
     }
     $('face-startup').textContent = '';
   } catch (error) {
-    $('face-startup').textContent = `Face model weights are unavailable (${error.message}). Face trials will use mouse simulation.`;
+    $('face-startup').textContent = `Face model weights are unavailable (${error.message}). Real face trials require webcam tracking.`;
   }
 }
-$('pid').addEventListener('input', updateSetupPreview);
-$('order-override').addEventListener('change', updateSetupPreview);
+$('pid').addEventListener('change', updateSetupPreview);
 $('btn-start').onclick = startExperiment;
-$('btn-demo').onclick = startDemo;
 el.startBtn.onclick = () => { startTrial(); el.startBtn.blur(); };
 el.nextBtn.onclick = () => nextTrial();
 el.invalidBtn.onclick = () => markInvalid();
 $('btn-download').onclick = () => { if (S.session) downloadTrials(S.session); };
 $('btn-download-ratings').onclick = () => { if (S.session) downloadRatings(S.session); };
 $('btn-home').onclick = () => { show('screen-setup'); refreshSaved(); };
-$('btn-demo-exit').onclick = () => {
-  S.mode = 'idle'; S.phase = 'waiting';
-  clearInterval(clockTimer); clearTimeout(countdownTimer);
-  show('screen-setup'); el.statusLine.textContent = '';
-};
 $('btn-export-all').onclick = exportAll;
 $('btn-clear').onclick = () => {
   if (!confirm('Delete all saved sessions from this browser? This cannot be undone.')) return;
@@ -948,7 +925,7 @@ function simulateParticipant(pid) {
         activationMs: 0,
         invalid: 0,
         easeRating: '',
-        inputSource: CONDITION[code].technique === 'face' ? 'sim' : 'pointer',
+        inputSource: CONDITION[code].technique === 'face' ? 'simulated' : 'pointer',
         trialGlobal: session.rows.length + 1,
         synthetic: 1,
       });
@@ -975,10 +952,6 @@ function simulateParticipant(pid) {
     for (const code of order) appendSet(code, false, blockNo);
   }
   return session;
-}
-function syntheticPilotRows() {
-  return Array.from({ length: 8 }, (_, index) => simulateParticipant(`P${String(index + 1).padStart(2, '0')}`))
-    .flatMap(session => session.rows);
 }
 function selfTest() {
   const expected = [
@@ -1020,7 +993,6 @@ function selfTest() {
   (result.passed ? console.info : console.error)(`FaceTap selfTest ${result.passed ? 'PASS' : 'FAIL'}`, result);
   return result;
 }
-$('btn-synthetic').onclick = () => download('facetap_synthetic_pilot.csv', toCSV(syntheticPilotRows(), TRIAL_COLUMNS));
 window.__facetap = {
   get state() {
     return {
@@ -1030,7 +1002,6 @@ window.__facetap = {
     };
   },
   selfTest,
-  downloadSyntheticPilot: () => download('facetap_synthetic_pilot.csv', toCSV(syntheticPilotRows(), TRIAL_COLUMNS)),
 };
 
 updateSetupPreview();

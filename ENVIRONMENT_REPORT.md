@@ -2,9 +2,9 @@
 
 ## Setup (hardware/software)
 
-Run the prototype from this directory with `python -m http.server 8000`, then open `http://localhost:8000` in a current desktop browser. No package installation, framework, or build step is required. The experiment needs a keyboard and pointing/touch input; camera-based face input additionally needs a webcam and browser camera permission. The local `lib/face-api.js` file and `models/` weights provide face detection and landmark tracking. A missing library, missing weights, or unavailable camera produces a visible warning and switches face input to mouse simulation.
+Run the prototype from this directory with `python -m http.server 8000`, then open `http://localhost:8000` in a current desktop browser. No package installation, framework, or build step is required. Real sessions need a keyboard, pointing/touch input, a webcam, and browser camera permission. The local `lib/face-api.js` file and `models/` weights provide face detection and landmark tracking. A missing library, missing weights, or unavailable camera produces a visible warning; real sessions do not switch to simulation. For mouse simulation during debugging only, open the URL with `?debug=1`.
 
-The setup screen accepts participant IDs containing a positive number (for example `P01`). That number selects the Latin-square order group; an optional dropdown can override the group. The chosen order and even/odd PIN-list assignment are shown before starting.
+The setup screen offers participant IDs P01–P08. The selected ID automatically determines the Latin-square order group and even/odd PIN-list assignment, which are shown before starting.
 
 ## Data collection (columns, how, where)
 
@@ -17,8 +17,8 @@ Data is saved after every completed trial to this browser's `localStorage` using
 ## Replication
 
 1. Start the static server and open the local URL in the same browser for every participant.
-2. Enter the participant ID. Confirm the displayed order and list assignment, or select a manual order-group override if the protocol requires one.
-3. Choose camera or mouse simulation. For camera input, grant browser permission and position the participant in even front lighting; use simulation if camera startup fails.
+2. Select the participant ID and confirm the automatically assigned order and list assignment.
+3. Grant browser camera permission and position the participant in even front lighting. Simulation is available only by opening the URL with `?debug=1`, and must not be used for real sessions.
 4. Start the experiment. Read each condition's instructions, then use **Ready** or **Enter** to start a 3-2-1 countdown. The trial clock begins when the keypad becomes active.
 5. Run the practice set, the first block and its ratings, the timed break, then the second block and its ratings. Use **I** or “Flag invalid” only when the trial should be excluded and repeated.
 6. At completion, retain both participant CSV downloads. If needed, use the end-screen buttons to download them again. Store analysis copies under `Data/`; do not include rows marked `synthetic=1`.
@@ -26,4 +26,4 @@ Data is saved after every completed trial to this browser's `localStorage` using
 
 ## Known limitations
 
-Webcam landmark quality varies with camera hardware, face angle, distance, occlusion, and lighting. Camera permission and reliable face tracking should be checked before collection; mouse simulation is a fallback and is identified in `input_source`. The experiment has no resume workflow after refresh, although already-logged trial rows persist in local storage. Local storage is specific to the browser profile and device and is not a backup or a secure study archive. CSV downloads require the browser's download behavior to allow both files at session end.
+Webcam landmark quality varies with camera hardware, face angle, distance, occlusion, and lighting. Camera permission and reliable face tracking should be checked before collection. Debug-mode face input is recorded as `simulated` in `input_source`; real face input is recorded as `camera`. The experiment has no resume workflow after refresh, although already-logged trial rows persist in local storage. Local storage is specific to the browser profile and device and is not a backup or a secure study archive. CSV downloads require the browser's download behavior to allow both files at session end.

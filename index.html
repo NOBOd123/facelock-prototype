@@ -31,45 +31,24 @@
           <p class="eyebrow">SESSION SETUP</p>
           <h2>Participant details</h2>
           <label for="pid">Participant ID</label>
-          <input id="pid" placeholder="e.g. P01" autocomplete="off" aria-describedby="setup-error">
-          <div class="row2">
-            <div>
-              <label for="order-override">Order group</label>
-              <select id="order-override">
-                <option value="auto">Auto from participant ID</option>
-                <option value="0">Group 0</option>
-                <option value="1">Group 1</option>
-                <option value="2">Group 2</option>
-                <option value="3">Group 3</option>
-              </select>
-            </div>
-            <div>
-              <label for="facesrc">Face input source</label>
-              <select id="facesrc">
-                <option value="camera">Camera (with simulation fallback)</option>
-                <option value="sim">Mouse simulation</option>
-              </select>
-            </div>
-          </div>
-          <div class="plan-box">
-            <div>
-              <span class="small muted">RESOLVED ORDER</span>
-              <strong id="planned-order">Enter an ID to calculate the order.</strong>
-            </div>
-            <div>
-              <span class="small muted">PIN LIST ASSIGNMENT</span>
-              <strong id="pin-assignment">Enter an ID to assign lists.</strong>
-            </div>
-          </div>
+          <select id="pid" aria-describedby="setup-error">
+            <option value="" selected disabled>Select participant ID</option>
+            <option value="P01">P01</option>
+            <option value="P02">P02</option>
+            <option value="P03">P03</option>
+            <option value="P04">P04</option>
+            <option value="P05">P05</option>
+            <option value="P06">P06</option>
+            <option value="P07">P07</option>
+            <option value="P08">P08</option>
+          </select>
           <p id="setup-error" class="error-message" role="alert"></p>
           <div class="btns">
             <button id="btn-start" class="primary">Start experiment</button>
-            <button id="btn-demo" class="secondary">Demo mode</button>
           </div>
           <div class="utility-actions">
             <button id="btn-export-all" class="text-button">Download all saved data</button>
             <button id="btn-clear" class="text-button danger">Clear saved data</button>
-            <button id="btn-synthetic" class="text-button">Download synthetic pilot CSV</button>
           </div>
           <p id="saved-info" class="muted small" aria-live="polite"></p>
           <p id="face-startup" class="warning-message" role="status"></p>
@@ -140,11 +119,6 @@
         <button id="btn-next" class="primary big hidden">Continue <span class="key">Enter</span></button>
         <button id="btn-invalid" class="secondary">Flag invalid <span class="key">I</span></button>
         <span id="feedback" class="feedback" aria-live="polite"></span>
-        <span id="demo-tools" class="hidden">Demo:
-          <button data-cond="touch" class="cond-btn">Touch</button>
-          <button data-cond="face" class="cond-btn">Face</button>
-          <button id="btn-demo-exit" class="text-button">Exit demo</button>
-        </span>
       </div>
     </section>
 
